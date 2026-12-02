@@ -538,9 +538,15 @@ Commands:
 - `music.playing()` → the track playing in the background, `music.background_stop()`
 
 ## First-time setup
-1. Upload the `.py` files of the repo root to the Pico root (not `tests/`),
-   e.g. `mpremote resume cp *.py :` (with the PicoCalc switched on: on USB power
-   alone its keyboard controller is off and answers I2C errors).
+1. Upload the `.py` files of the repo root to the Pico root (not `tests/`) with
+   `tools/deploy.sh`, or flash the release UF2 first (Quick install step 1),
+   after which a plain copy is safe. On the official firmware a flash write can
+   hang the PicoCalc, so a copy by hand first stops the panel refresh, then
+   copies, then resets: `mpremote resume run tools/stop_refresh.py` (it waits
+   for the refresh to be mid-frame), `mpremote resume cp *.py :`, and
+   `mpremote resume exec "import machine; machine.reset()"`. Keep the PicoCalc
+   switched on: on USB power alone its keyboard controller is off and answers
+   I2C errors.
 2. Switch the PicoCalc off and on: the launcher opens (or type `import go`).
    Press `1`, then `c` to pick a Wi-Fi network; the clock is set from NTP
    once connected, and at later starts the launcher joins it by itself.
