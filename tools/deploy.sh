@@ -44,7 +44,19 @@ if [ -z "$source_only" ]; then
     echo "mpy-cross not found (brew install micropython): sending sources"
     source_only=1
   else
-    code=$(mp exec "import sys; print(sys.implementation._mpy)" | tr -dc '0-9')
+    # Not in a pipe: a failed query must stop the deploy, not turn it into
+    # one of sources that removes the device's .mpy files.
+    out=$(mp exec "import sys; print(sys.implementation._mpy)") || {
+      echo "could not read the device's mpy version (nothing sent)"
+      exit 1
+    }
+    code=$(printf '%s\n' "$out" | tail -n 1 | tr -d '\r')
+    case "$code" in
+      "" | *[!0-9]*)
+        echo "could not read the device's mpy version (nothing sent)"
+        exit 1
+        ;;
+    esac
     want="$((code & 255)).$(((code >> 8) & 3))"
     have=$(mpy-cross --version | sed -n 's/.*mpy v\([0-9.]*\).*/\1/p')
     case $((code >> 10)) in
