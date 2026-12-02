@@ -123,6 +123,9 @@ while ctrl and not mem32[ctrl] & 0x04000000 and n < 20000:
     n += 1
 picocalc.display.stopRefresh()
 "
+# From here a failure (a copy cut short) still resets the device: the
+# refresh is stopped, and the old modules are whole until the renames.
+trap 'mp exec "import machine; machine.reset()" >/dev/null 2>&1 || true; rm -rf "$build"' EXIT
 # shellcheck disable=SC2086
 mp cp $sent :
 mp exec "
@@ -135,5 +138,6 @@ for n in [$stale]:
     except OSError:
         pass
 "
+trap 'rm -rf "$build"' EXIT
 mp exec "import machine; machine.reset()" || true  # the USB link drops on reset
 echo "deployed:$(for f in $sent; do printf ' %s' "$(basename "$f" .part)"; done)"
