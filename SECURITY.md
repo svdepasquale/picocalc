@@ -25,12 +25,14 @@ In scope:
 - Credential handling in `wifi_manager.py` and `openrouter_ai.py`
 - JSON config files created on the Pico flash (`/wifi_credentials.json`, `/openrouter_config.json`, etc.)
 - Input validation in any module that performs HTTP requests or parses external data (`rss_news.py`, `weather.py`, `openrouter_ai.py`)
+- The network listener `transfer.py` (the PIN, the paths it accepts, the upload limits)
+- The TLS client `pico_net.py` (certificate checks, redirects, how keys are carried)
 - Memory safety / crash-inducing inputs exploitable remotely (e.g. crafted RSS feeds or AI responses)
 
 Out of scope:
 
 - Physical access attacks (the device runs MicroPython on unauthenticated flash)
-- Issues in upstream MicroPython or `mip`-installed packages (`ntptime`) — report to the respective projects
+- Issues in upstream MicroPython or in packages frozen in the firmware (`ntptime`, `requests`) — report to the respective projects
 - Wi-Fi credentials stored in plaintext on flash — this is a known limitation of the target hardware and documented behavior
 
 ## Secrets
