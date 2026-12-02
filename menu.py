@@ -287,8 +287,8 @@ def _hint_wifi():
 
 def _hint_ai():
     config = _load_json("openrouter_config.json") or {}
-    model = str(config.get("model") or "anthropic/claude-sonnet-5.5")
-    return model.split("/")[-1]
+    model = config.get("model")
+    return str(model).split("/")[-1] if model else ""
 
 
 def _hint_weather():
