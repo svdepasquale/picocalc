@@ -32,7 +32,7 @@ MAX_SUMMARY_CHARS = 480
 DEFAULT_PREVIEW_CHARS = 110
 DEFAULT_ITEMS_PER_FEED = 2
 MAX_FEEDS = 12
-MODULE_VERSION = "2026-10-12.2"
+MODULE_VERSION = "2026-12-02.1"
 
 DEFAULT_FEEDS = [
     {"name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
@@ -563,6 +563,50 @@ def _read_capped(response, buf):
     return buf, got
 
 
+def _keep_utf8(buf, got):
+    # A body that does not decode as a whole: keep every well-formed UTF-8
+    # sequence (RFC 3629) and turn every other byte into '?', so one stray
+    # Windows-1252 byte does not cost the whole feed its accents. A sequence
+    # cut by the cap is not kept, its bytes are checked again one by one.
+    i = 0
+    while i < got:
+        b = buf[i]
+        if b < 0x80:
+            i += 1
+            continue
+        if 0xC2 <= b <= 0xDF:
+            n, lo, hi = 1, 0x80, 0xBF
+        elif 0xE0 <= b <= 0xEF:
+            n = 2
+            if b == 0xE0:  # overlong forms
+                lo, hi = 0xA0, 0xBF
+            elif b == 0xED:  # surrogates
+                lo, hi = 0x80, 0x9F
+            else:
+                lo, hi = 0x80, 0xBF
+        elif b == 0xF0:
+            n, lo, hi = 3, 0x90, 0xBF
+        elif 0xF1 <= b <= 0xF4:
+            n, lo, hi = 3, 0x80, (0x8F if b == 0xF4 else 0xBF)  # past U+10FFFF
+        else:  # 0x80-0xC1, 0xF5-0xFF: no sequence starts here
+            buf[i] = 63
+            i += 1
+            continue
+        end = i + 1 + n
+        if end > got:
+            buf[i] = 63
+            i += 1
+            continue
+        j = i + 1
+        while j < end and (lo <= buf[j] <= hi if j == i + 1 else 0x80 <= buf[j] <= 0xBF):
+            j += 1
+        if j < end:
+            buf[i] = 63  # the bytes after it may still start a valid sequence
+            i += 1
+        else:
+            i = end
+
+
 def _decode_text(buf, got):
     view = memoryview(buf)
     for cut in range(4):  # the cap can split a UTF-8 sequence
@@ -570,10 +614,14 @@ def _decode_text(buf, got):
             return str(view[: max(0, got - cut)], "utf-8")
         except UnicodeError:  # a MemoryError is no reason to drop the accents
             pass
-    for i in range(got):  # not UTF-8 at all: keep the ASCII part
-        if buf[i] > 127:
-            buf[i] = 63
-    return str(view[:got], "utf-8")
+    _keep_utf8(buf, got)  # mixed encodings: keep the UTF-8 part of the body
+    try:
+        return str(view[:got], "utf-8")
+    except UnicodeError:
+        for i in range(got):  # not UTF-8 at all: keep the ASCII part
+            if buf[i] > 127:
+                buf[i] = 63
+        return str(view[:got], "utf-8")
 
 
 def _attr(tag, lower, name):

@@ -40,6 +40,41 @@ def test_read_body_cap_and_decode():
     check("short body", _body(b"<rss/>", 50), "<rss/>")
 
 
+def test_decode_mixed_body():
+    # a body that is not valid UTF-8 as a whole keeps its well-formed sequences
+    check(
+        "one stray byte keeps the accents",
+        _body("La città ".encode() + b"\x92" + b"caf\xe9 ok", 60),
+        "La città ?caf? ok",
+    )
+    check("sequence running past the end", _body(b"ab\x92cd\xc3", 7), "ab?cd?")
+    saved = swap(rss_news, {"_keep_utf8": lambda buf, got: None})
+    try:
+        check("the last resort decodes too", _body(b"abc\x92def", 60), "abc?def")
+    finally:
+        unswap(rss_news, saved)
+
+
+def test_keep_utf8():
+    # the byte-by-byte pass: well-formed UTF-8 (RFC 3629) stays, nothing else
+    def kept(data):
+        buf = bytearray(data)
+        rss_news._keep_utf8(buf, len(buf))
+        return bytes(buf)
+
+    check("accents kept", kept(b"La citt\xc3\xa9 caf\xe9"), b"La citt\xc3\xa9 caf?")
+    check("4-byte kept", kept(b"a\xf0\x9f\x98\x80z"), b"a\xf0\x9f\x98\x80z")
+    check("overlong dropped", kept(b"a\xe0\x80\x80z"), b"a???z")
+    check("surrogate dropped", kept(b"a\xed\xa0\x80z"), b"a???z")
+    check("past U+10FFFF dropped", kept(b"a\xf4\x90\x80\x80z"), b"a????z")
+    check("bad lead, valid follower", kept(b"a\xc3\xa9\xe0\xc3\xa9"), b"a\xc3\xa9?\xc3\xa9")
+    check("lone continuation", kept(b"abc\x80def"), b"abc?def")
+    check("lead with a plain byte after it", kept(b"ab\xc3def"), b"ab?def")
+    check("sequence past the end", kept(b"ab\xc3"), b"ab?")
+    check("C0 and F5 dropped", kept(b"a\xc0\xf5z"), b"a??z")
+    check("kept bytes decode", str(kept(b"La citt\xc3\xa9 caf?"), "utf-8"), "La citté caf?")
+
+
 def test_atom_link_saves_and_errors():
     # Blogger quotes with ' and puts rel='replies' (the comments) first
     feed = (
