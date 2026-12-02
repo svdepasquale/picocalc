@@ -246,11 +246,12 @@ def show_location():
 
 # ── one request ─────────────────────────────────
 # The current weather and the forecast come in one request: one TLS
-# handshake (~20 KB of mbedtls buffers) per screen. The menu's screen calls
-# now() then forecast(3): forecast() reuses a request made in the last
-# REUSE_MS, a failed one too (one "No WiFi", not two).
+# handshake (~20 KB of mbedtls buffers) per screen. report() shows both from
+# one request (the menu uses it); now() fetches REPORT_DAYS days so that a
+# forecast(<= 3) typed within REUSE_MS reuses it, a failed one too (one "No
+# WiFi", not two).
 
-REPORT_DAYS = 3  # what now() fetches: the menu's forecast(3) then needs no request
+REPORT_DAYS = 3  # what now() fetches: a forecast(<= 3) within REUSE_MS needs no request
 REUSE_MS = 5000
 _LAST_FETCH = [None, 0, None]  # data (None: failed), days, ticks (None: no fetch yet)
 
