@@ -314,10 +314,14 @@ class World:
                     self.state = "play"
                     self.respawn()
         elif state == "clear":
+            # a shot in flight can kill the boss while the last ship explodes
             self.timer -= 1
             if self.timer <= 0:
-                self.next_level()
-                return
+                if self.lives <= 0:
+                    self.state = "over"
+                else:
+                    self.next_level()
+                    return
         if self.state == "play":
             self._ship(held)
         self._spawning()

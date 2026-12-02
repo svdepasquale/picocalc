@@ -565,6 +565,27 @@ def test_space_waves_boss_level():
     check("level 2", (w.level, w.state, len(w.spawns) > 0), (2, "play", True))
 
 
+def test_space_boss_kill_while_dying():
+    # a shot already in flight kills the boss while the last ship explodes
+    w = space.World(FakeRng([]))
+    w.spawns = []
+    w.foes = []
+    w.inv = 0
+    w.lives = 1
+    w._boss()
+    w.boss.x = 60
+    w.boss.hp = 1
+    w.bolts.append([w.px + 3, w.py + 3, 0, 0])
+    w.shots.append([52, w.boss.y + w.boss.h // 2])
+    w.step(())
+    check("the ship goes down", (w.state, w.lives), ("dying", 0))
+    for _ in range(200):
+        w.step(())
+        if w.state == "over":
+            break
+    check("no level with no ships", (w.state, w.lives, w.level), ("over", 0, 1))
+
+
 def test_space_draws_a_frame():
     if framebuf is None or sys.platform == "rp2":
         return  # CPython has no framebuf; the device no 51 KB for a second screen
