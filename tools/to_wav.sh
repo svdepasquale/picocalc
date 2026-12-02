@@ -7,7 +7,21 @@
 set -e
 [ $# -gt 0 ] || { echo "usage: $0 file [file...]" >&2; exit 1; }
 for f in "$@"; do
-  out="${f%.*}.wav"
+  # The output keeps the folder prefix written in the argument and drops only
+  # the base name's extension: song.mp3 -> song.wav, dir.v2/song -> dir.v2/song.wav.
+  case "$f" in
+    */*) prefix="${f%/*}/" ;;
+    *) prefix="" ;;
+  esac
+  base="${f##*/}"
+  stem="${base%.*}"
+  [ -n "$stem" ] || stem="$base"
+  out="${prefix}${stem}.wav"
+  # A .wav input would be written over itself (a .WAV one on a case-insensitive
+  # filesystem too): a re-encode goes to song.22k.wav, next to the original.
+  if [ "$(printf %s "$out" | tr '[:upper:]' '[:lower:]')" = "$(printf %s "$f" | tr '[:upper:]' '[:lower:]')" ]; then
+    out="${prefix}${stem}.22k.wav"
+  fi
   if command -v afconvert >/dev/null 2>&1; then
     afconvert -f WAVE -d LEI16@22050 -c 2 "$f" "$out"
   elif command -v ffmpeg >/dev/null 2>&1; then
