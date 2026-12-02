@@ -185,14 +185,8 @@ def show(index):
 
 
 def done(index):
-    notes = _ensure()
-    try:
-        pos = int(index) - 1
-    except Exception:
-        print("Invalid index.")
-        return False
-    if pos < 0 or pos >= len(notes):
-        print("Out of range.")
+    notes, pos = _resolve_note(index)
+    if pos is None:
         return False
     notes[pos]["done"] = True
     if not _save_notes(notes):
@@ -204,14 +198,8 @@ def done(index):
 
 
 def undone(index):
-    notes = _ensure()
-    try:
-        pos = int(index) - 1
-    except Exception:
-        print("Invalid index.")
-        return False
-    if pos < 0 or pos >= len(notes):
-        print("Out of range.")
+    notes, pos = _resolve_note(index)
+    if pos is None:
         return False
     notes[pos]["done"] = False
     if not _save_notes(notes):
@@ -223,14 +211,8 @@ def undone(index):
 
 
 def rm(index):
-    notes = _ensure()
-    try:
-        pos = int(index) - 1
-    except Exception:
-        print("Invalid index.")
-        return False
-    if pos < 0 or pos >= len(notes):
-        print("Out of range.")
+    notes, pos = _resolve_note(index)
+    if pos is None:
         return False
     removed = notes.pop(pos)
     if not _save_notes(notes):
@@ -255,14 +237,8 @@ def clear_done():
 
 
 def edit(index, text):
-    notes = _ensure()
-    try:
-        pos = int(index) - 1
-    except Exception:
-        print("Invalid index.")
-        return False
-    if pos < 0 or pos >= len(notes):
-        print("Out of range.")
+    notes, pos = _resolve_note(index)
+    if pos is None:
         return False
     body = _body(text)
     if body == "":
