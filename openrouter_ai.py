@@ -47,18 +47,6 @@ PRESET_PROMPTS = {
 }
 
 
-def _resolve_response(index):
-    try:
-        pos = int(index) - 1
-    except Exception:
-        print("Invalid index.")
-        return None, None
-    if pos < 0 or pos >= len(_LAST_RESPONSES):
-        print("Out of range.")
-        return None, None
-    return _LAST_RESPONSES[pos], pos
-
-
 def _render_response_summary(item, pos, total):
     print("[{}/{}] {}".format(pos + 1, total, _clip(item.get("model", "?"), 24)))
     print("ms:", item.get("elapsed_ms", 0))
