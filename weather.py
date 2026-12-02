@@ -9,9 +9,13 @@ from pico_utils import ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
 
 
 CONFIG_FILE = "weather_config.json"
-MODULE_VERSION = "2026-10-12.2"
+MODULE_VERSION = "2026-12-02.1"
 API_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
+# The geocoder ranks names by this language: with "en" the first hit for
+# Milano or Napoli is a village elsewhere and Roma is Romania; with "it" the
+# Italian city comes first and English names still match (Rome, Milan).
+GEO_LANGUAGE = "it"
 DEFAULT_LAT = 41.9
 DEFAULT_LON = 12.5
 _GEO_CACHE = {}
@@ -179,8 +183,8 @@ def set_city(name):
     if not check_wifi():
         return False
 
-    url = "{}?name={}&count=1&language=en&format=json".format(
-        GEOCODING_URL, _url_encode(city)
+    url = "{}?name={}&count=1&language={}&format=json".format(
+        GEOCODING_URL, _url_encode(city), GEO_LANGUAGE
     )
 
     print("Looking up:", _clip(city, 24))

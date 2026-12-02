@@ -334,6 +334,26 @@ def test_weather_offline_once():
     check("one No WiFi", len(checks), 1)
 
 
+def test_weather_set_city_italian():
+    # an Italian name finds the Italian city first only with language=it
+    body = b'{"results": [{"name": "Milano", "latitude": 45.5, "longitude": 9.25, "country": "Italia"}]}'
+    req = ScriptedRequests([HttpResponse(200, body)])
+    cache = dict(weather._GEO_CACHE)
+    weather._GEO_CACHE.clear()
+
+    def run():
+        weather._http_module = lambda: req
+        check("found", weather.set_city("Milano"), True)
+        check("asked in Italian", "&language=it&" in req.calls[0][1], True)
+        check("stored", weather._get_location(), (45.5, 9.25, "Milano, Italia"))
+
+    try:
+        _with_weather(run)
+    finally:
+        weather._GEO_CACHE.clear()
+        weather._GEO_CACHE.update(cache)
+
+
 # ── wifi_manager: saved / forget ────────────────
 
 import wifi_manager
