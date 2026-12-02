@@ -152,10 +152,6 @@ def test_clock_live():
     def poll():
         return "q" if Clock.ms >= stop else None
 
-    def read_key(timeout_ms=None):  # the old loop's wait
-        sleep(timeout_ms or 0)
-        return poll()
-
     reads = []
 
     def offset():
@@ -171,7 +167,6 @@ def test_clock_live():
             "_get_offset": offset,
             "_sleep_ms": sleep,
             "_poll_key": poll,
-            "_read_key": read_key,
             "_block_rows": lambda rows, row, col, fg: drawn.append((Clock.ms, rows)),
             "_screen_header": lambda title: out.append("<header>"),
             "_title_bar": lambda title: "<" + title + " bar>",

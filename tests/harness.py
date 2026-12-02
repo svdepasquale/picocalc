@@ -83,9 +83,13 @@ def rm_tree(path):
 
 def swap(module, attrs):
     # Stub module attributes; returns what unswap() puts back (None: a
-    # builtin such as open or print, whose stub is deleted again)
+    # builtin such as open or print, whose stub is deleted again). A name
+    # the module does not have is a typo or an old name: only the builtins
+    # a test shadows on purpose may be new.
     old = {}
     for name in attrs:
+        if not hasattr(module, name) and name not in ("open", "print", "bytearray"):
+            raise AttributeError(name)
         old[name] = getattr(module, name, None)
         setattr(module, name, attrs[name])
     return old
