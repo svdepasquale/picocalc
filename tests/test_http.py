@@ -269,7 +269,7 @@ def test_tls_contexts():
     sys.modules["tls"] = fake
     try:
         check("checked", pico_net._wrap("s", "openrouter.ai", True), ("wrapped", "s", "openrouter.ai"))
-        check("required, 4 roots", (fake.contexts[0].verify_mode, fake.contexts[0].loaded), (2, [1371, 525, 1391, 543]))
+        check("required, 5 roots", (fake.contexts[0].verify_mode, fake.contexts[0].loaded), (2, [1371, 525, 1391, 543, 477]))
         pico_net._wrap("s", "feeds.example.com", False)
         check("unchecked", (fake.contexts[1].verify_mode, fake.contexts[1].loaded), (0, []))
         fake.error = ValueError("\nThe certificate is not correctly signed by the trusted CA\n")
@@ -284,6 +284,16 @@ def test_tls_contexts():
             sys.modules.pop("tls", None)
         else:
             sys.modules["tls"] = saved
+
+
+def test_root_ye():
+    # ISRG Root YE, by the SHA-256 the ISRG CP/CPS publishes for it
+    import binascii
+    import hashlib
+
+    der = pico_net._roots()[4]
+    got = binascii.hexlify(hashlib.sha256(der).digest())
+    check("Root YE", got, b"e14ffcad5b0025731006caa43a121a22d8e9700f4fb9cf852f02a708aa5d5666")
 
 
 def test_clock_rule():
