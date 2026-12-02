@@ -18,7 +18,7 @@ if [ $# -eq 0 ]; then
   set -- "$root"/tests/test_*.py
 fi
 script=$(mktemp "${TMPDIR:-/tmp}/picocalc_test.XXXXXX") || exit 1
-trap 'exit 1' HUP INT TERM
+trap 'mp exec "import machine; machine.reset()" >/dev/null 2>&1 || true; exit 1' HUP INT TERM
 mp() {
   mpremote ${PICOCALC_PORT:+connect "$PICOCALC_PORT"} resume "$@"
 }
@@ -45,7 +45,8 @@ for file in "$@"; do
   # The panel refresh stops first, once, while core1 is mid-frame (as
   # tools/deploy.sh does): the tests write the flash a lot, and three test
   # runs hung the device on 2026-10-11/12 with core1 refreshing (or being
-  # reset around every write); the reset before the next file restores it.
+  # reset around every write); the reset before the next file restores it,
+  # the one after the loop restores it after the last file.
   { cat "$root/tools/stop_refresh.py"; echo; cat "$root/tests/harness.py"; echo; cat "$file"; } > "$script" || { status=1; continue; }
   fresh || { echo "device not answering after a reset"; status=1; break; }
   # shellcheck disable=SC2086
@@ -55,4 +56,8 @@ for file in "$@"; do
     *) status=1; echo "(no clean summary: failed, cut or hung)" ;;
   esac
 done
+# The last run leaves core1 in reset (stop_refresh.py): without a reset the
+# panel keeps its stale frame and the device looks hung. As tools/deploy.sh
+# does; the USB link drops on reset.
+mp exec "import machine; machine.reset()" >/dev/null 2>&1 || true
 exit $status
