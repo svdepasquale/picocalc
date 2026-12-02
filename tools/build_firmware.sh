@@ -83,10 +83,12 @@ include(${CMAKE_CURRENT_LIST_DIR}/PicoCalc-micropython-driver/vtterminal/micropy
 EOF
 
 log="$work/build.log"
+# Chained with &&: left of || set -e is off, and a failed step (submodules
+# not updated) would go unseen if the last make still succeeds.
 {
-  make -C micropython/mpy-cross -j8
-  make -C micropython/ports/rp2 BOARD=$BOARD submodules
-  make -C micropython/ports/rp2 BOARD=$BOARD BUILD=build-picocalc USER_C_MODULES="$work/usercmodules.cmake" -j8
+  make -C micropython/mpy-cross -j8 &&
+    make -C micropython/ports/rp2 BOARD=$BOARD submodules &&
+    make -C micropython/ports/rp2 BOARD=$BOARD BUILD=build-picocalc USER_C_MODULES="$work/usercmodules.cmake" -j8
 } > "$log" 2>&1 || {
   tail -30 "$log"
   echo "build failed: $log"
