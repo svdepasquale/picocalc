@@ -45,16 +45,26 @@ TOOLCHAIN_SHA256=39c44f8af42695b7b871df42e346c09fee670ea8dfc11f17083e296ea2b0d27
 mkdir -p "$work"
 cd "$work"
 
-if [ ! -x toolchain/bin/arm-none-eabi-gcc ] && ! command -v arm-none-eabi-gcc >/dev/null 2>&1; then
-  if [ "$(uname -s)-$(uname -m)" != "Darwin-arm64" ]; then
+if [ ! -x toolchain/bin/arm-none-eabi-gcc ]; then
+  if [ "$(uname -s)-$(uname -m)" = "Darwin-arm64" ]; then
+    # The pinned toolchain alone: an arm-none-eabi-gcc from elsewhere on PATH
+    # (Homebrew's formula, a newer GCC) would build the C side with a compiler
+    # this reproduction has never been checked against.
+    curl -sSL -o "$TOOLCHAIN" "https://developer.arm.com/-/media/Files/downloads/gnu/13.2.rel1/binrel/$TOOLCHAIN"
+    echo "$TOOLCHAIN_SHA256  $TOOLCHAIN" | shasum -a 256 -c -
+    mkdir -p toolchain
+    tar -xJf "$TOOLCHAIN" -C toolchain --strip-components 1
+    rm "$TOOLCHAIN"
+  elif command -v arm-none-eabi-gcc >/dev/null 2>&1; then
+    gcc_version=$(arm-none-eabi-gcc -dumpversion)
+    if [ "$gcc_version" != "13.2.1" ]; then
+      echo "needs arm-none-eabi-gcc 13.2.1, found $gcc_version"
+      exit 1
+    fi
+  else
     echo "put arm-none-eabi-gcc 13.2.1 on PATH: the toolchain download is the macOS arm64 one"
     exit 1
   fi
-  curl -sSL -o "$TOOLCHAIN" "https://developer.arm.com/-/media/Files/downloads/gnu/13.2.rel1/binrel/$TOOLCHAIN"
-  echo "$TOOLCHAIN_SHA256  $TOOLCHAIN" | shasum -a 256 -c -
-  mkdir -p toolchain
-  tar -xJf "$TOOLCHAIN" -C toolchain --strip-components 1
-  rm "$TOOLCHAIN"
 fi
 if [ -x toolchain/bin/arm-none-eabi-gcc ]; then
   PATH="$work/toolchain/bin:$PATH"
