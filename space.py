@@ -17,7 +17,7 @@ try:
 except ImportError:  # CPython: the game logic only
     framebuf = None
 
-MODULE_VERSION = "2026-11-10.1"
+MODULE_VERSION = "2026-12-03.1"
 
 S = 3  # screen pixels per game pixel: the Nokia's chunky look
 FW = 106  # field, in game pixels
