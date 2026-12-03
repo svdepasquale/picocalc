@@ -23,7 +23,7 @@ except ImportError:
     import json
 
 
-MODULE_VERSION = "2026-11-10.1"
+MODULE_VERSION = "2026-12-03.1"
 PORT = 80
 SD_ROOT = "/sd"
 MAX_UPLOAD = 64 * 1024 * 1024
@@ -331,28 +331,44 @@ def _error(conn, status, text):
     return _send(conn, status, json.dumps({"error": text}))
 
 
+def _entries(folder):
+    """(name, is_dir, size) for every entry of a card folder, in the order the
+    card gives them. ilistdir reports the type and the size with the name, so
+    the folder is read once; os.stat() searches a FAT directory again from its
+    first entry, which makes a listing cost one scan per file (tens of seconds
+    for a few hundred files at the card's 8 MHz). A port whose ilistdir has no
+    size field falls back to stat()."""
+    if hasattr(os, "ilistdir"):
+        for item in os.ilistdir(folder):
+            is_dir = (item[1] & 0x4000) != 0
+            if is_dir or len(item) > 3:
+                yield item[0], is_dir, item[3] if len(item) > 3 else 0
+            else:
+                yield item[0], False, os.stat(folder.rstrip("/") + "/" + item[0])[6]
+        return
+    for name in os.listdir(folder):
+        st = os.stat(folder.rstrip("/") + "/" + name)
+        yield name, (st[0] & 0xF000) == 0x4000, st[6]
+
+
 def _listing(root, folder, name):
     dirs = [""]
     try:
-        for entry in _sort_by(os.listdir(root)):
-            if valid_name(entry) and _is_dir(root.rstrip("/") + "/" + entry):
-                dirs.append(entry)
+        dirs.extend(_sort_by([item[0] for item in _entries(root) if item[1] and valid_name(item[0])]))
     except OSError:
         pass
-    files = []
-    more = False
+    entries = []
     try:
-        for entry in _sort_by(os.listdir(folder)):
-            path = folder.rstrip("/") + "/" + entry
-            if entry.startswith(".") or not _is_file(path):
-                continue
-            if len(files) >= MAX_LIST:
-                more = True
-                break
-            files.append([entry, os.stat(path)[6]])
+        for item in _entries(folder):
+            if not item[1] and not item[0].startswith("."):
+                entries.append((item[0], item[2]))
     except OSError:
         pass
-    return json.dumps({"dir": name, "dirs": dirs, "files": files, "more": more})
+    files = _sort_by(entries, lambda entry: entry[0])
+    more = len(files) > MAX_LIST
+    if more:
+        files = files[:MAX_LIST]
+    return json.dumps({"dir": name, "dirs": dirs, "files": [[f[0], f[1]] for f in files], "more": more})
 
 
 # ── the server's work ───────────────────────────

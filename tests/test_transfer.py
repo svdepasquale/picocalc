@@ -141,6 +141,65 @@ def test_list_get_delete():
         rm_tree(ROOT)
 
 
+class FakeCard:
+    # a fake os for a folder listing: the ilistdir tuples carry the type and
+    # the size with the name, and stat() counts the calls a listing costs
+    def __init__(self, folders):
+        self.folders = folders
+        self.stats = []
+
+    def ilistdir(self, folder):
+        for item in self.folders[folder]:
+            yield item
+
+    def listdir(self, folder):
+        return [item[0] for item in self.folders[folder]]
+
+    def stat(self, path):
+        self.stats.append(path)
+        return (0x8000, 0, 0, 0, 0, 0, 999, 0, 0, 0)
+
+
+def test_listing_one_pass():
+    import json as _json
+
+    files = [
+        ("e.wav", 0x8000, 0, 5),
+        ("a.wav", 0x8000, 0, 3),
+        ("b.wav", 0x8000, 0, 4),
+        (".hidden.wav", 0x8000, 0, 6),
+        ("sub", 0x4000, 0, 0),
+    ]
+    card = FakeCard({"/sd": [("music", 0x4000, 0, 0), ("top.txt", 0x8000, 0, 1)], "/sd/music": files})
+    old = swap(transfer, {"os": card})
+    try:
+        data = _json.loads(transfer._listing("/sd", "/sd/music", "music"))
+    finally:
+        unswap(transfer, old)
+    check("no stat for a listed file", card.stats, [])
+    check("names and sizes, by name", data["files"], [["a.wav", 3], ["b.wav", 4], ["e.wav", 5]])
+    check("dirs read too", data["dirs"], ["", "music"])
+    check("nothing cut", data["more"], False)
+
+    many = [("f%04d.wav" % i, 0x8000, 0, i) for i in range(transfer.MAX_LIST + 1)]
+    big = FakeCard({"/sd": [], "/sd/music": many})
+    old = swap(transfer, {"os": big})
+    try:
+        data = _json.loads(transfer._listing("/sd", "/sd/music", "music"))
+    finally:
+        unswap(transfer, old)
+    check("listing capped", (len(data["files"]), data["more"]), (transfer.MAX_LIST, True))
+    check("cap without stat", big.stats, [])
+
+    thin = FakeCard({"/sd": [("music", 0x4000, 0)], "/sd/music": [("a.wav", 0x8000, 0)]})
+    old = swap(transfer, {"os": thin})
+    try:
+        data = _json.loads(transfer._listing("/sd", "/sd/music", "music"))
+    finally:
+        unswap(transfer, old)
+    check("size from stat where ilistdir has none", (data["files"], thin.stats), ([["a.wav", 999]], ["/sd/music/a.wav"]))
+
+
 def test_uploads():
     fresh_card()
     state = new_state()
