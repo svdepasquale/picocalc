@@ -290,7 +290,7 @@ _WEATHER_BODY = (
 
 
 def test_weather_one_request():
-    # the menu's screen calls now() then forecast(3): one TLS handshake
+    # now() then forecast(3) within REUSE_MS (typed at the REPL): one TLS handshake; the menu uses report()
     clock = [0]
     req = ScriptedRequests([HttpResponse(200, _WEATHER_BODY) for _ in range(6)])
 
@@ -302,7 +302,7 @@ def test_weather_one_request():
         check("one request", len(req.calls), 1)
         query = req.calls[0][1]
         check("one query for both", ("current_weather=true" in query, "forecast_days=3" in query), (True, True))
-        weather.now()  # the screen's "r": always a new request
+        weather.now()  # now() never reuses: always a new request
         check("refresh asks again", len(req.calls), 2)
         weather.forecast(5)
         check("more days ask again", len(req.calls), 3)
