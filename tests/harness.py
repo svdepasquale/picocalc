@@ -1,5 +1,5 @@
 # Shared part of the host-side checks. One file per area imports it:
-#   test_core.py    pico_utils, gfx and its console, menu, go
+#   test_core.py    pico_utils, gfx and its console, menu, go, main, default_style
 #   test_net.py     wifi_manager, openrouter_ai, weather, pico_utils' network helpers
 #   test_news.py    rss_news, Miniflux, notes
 #   test_tools.py   files, apps, scientific_calc

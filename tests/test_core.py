@@ -3,7 +3,8 @@ try:
 except ImportError:  # on the device tools/test_device.sh puts harness.py in front
     pass
 
-# Host checks for pico_utils, gfx and its screen console, the launcher menu and go.
+# Host checks for pico_utils, gfx and its screen console, the launcher menu, go,
+# main and the boot hook (default_style).
 # Run from the repo root with either interpreter:
 #   python3 tests/test_core.py
 #   micropython tests/test_core.py
@@ -394,6 +395,67 @@ def test_go_run_or_imported():
             sys.modules.pop("menu", None)
         else:
             sys.modules["menu"] = saved
+
+
+def test_boot_files():
+    # boot.py imports the default_style.py hook before it builds screen and
+    # keyboard: a hook that fails to compile leaves both dead. main.py runs on
+    # firmwares without a frozen one. Host only: the device has compiled the
+    # hook at boot, and RAM is tight there.
+    if sys.platform == "rp2":
+        return
+
+    class Fake:
+        runs = 0
+        ms = 0
+
+        def run(self):
+            Fake.runs += 1
+
+        def ticks_ms(self):
+            return self.ms
+
+    class Kbd:
+        def __init__(self):
+            self.hardwarekeyBuf = bytearray()
+
+        def keyCount(self):
+            return 0
+
+    root = pu.__file__.rsplit("/", 1)[0] if "/" in pu.__file__ else "."
+    with open(root + "/main.py") as f:
+        main = f.read()
+    with open(root + "/default_style.py") as f:
+        hook = f.read()
+    init = Kbd.__init__
+    clock, fake_pc = Fake(), Fake()
+    fake_pc.PicoKeyboard = Kbd
+    names = ("menu", "picocalc", "time")
+    saved = [sys.modules.get(n) for n in names]
+    cwd = os.getcwd()
+    try:
+        sys.modules["menu"] = Fake()
+        exec(main, {"__name__": "__main__"})
+        check("main.py opens the launcher", Fake.runs, 1)
+        sys.modules["picocalc"], sys.modules["time"] = fake_pc, clock
+        os.chdir(root)  # the hook looks for go.py in the current folder
+        for ms, typed in ((150, b"import go\r"), (6000, b"")):
+            clock.ms = ms
+            Kbd.__init__ = init
+            ns = {"__name__": "default_style"}
+            exec(hook, ns)
+            style = ns.get("syntax_style")
+            check("pye's colours", isinstance(style, dict) and style.get("def"), "\x1b[37;44m")
+            keys = (bytes(Kbd().hardwarekeyBuf), bytes(Kbd().hardwarekeyBuf))
+            check("typed once at %d ms" % ms, keys, (typed, b""))
+            check("__init__ put back at %d ms" % ms, Kbd.__init__ is init, True)
+    finally:
+        os.chdir(cwd)
+        for n, m in zip(names, saved):
+            if m is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = m
 
 
 # ── gfx ─────────────────────────────────────────

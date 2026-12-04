@@ -6,8 +6,11 @@
 # compiler's heap peak. Kept as source: main.py (run as a file), go.py (it
 # says when the .mpy files don't suit the firmware) and default_style.py (the
 # power-on hook the firmware's boot.py imports: it stays readable and loads
-# whatever MicroPython comes next). A .py next to a .mpy of the same name wins
-# on import, so the device's copy of the other kind is removed.
+# whatever MicroPython comes next). These three are parsed here (mpy-cross, or
+# python3): one that does not compile stops the deploy before anything is sent
+# (a default_style.py that does not compile stops boot.py before screen and
+# keyboard exist). A .py next to a .mpy of the same name wins on import, so
+# the device's copy of the other kind is removed.
 # The panel refresh runs on core1 from code in flash while files are written,
 # and the driver never lets MicroPython pause core1 for flash writes: a copy
 # hung the device once (2026-10-06). So the refresh stops first (at a safe
@@ -88,7 +91,18 @@ for file in $files; do
       ;;
   esac
   case "$name" in
-    main | go | default_style) keep=1 ;;
+    main | go | default_style)
+      keep=1
+      # parsed here: nothing else compiles them before the device (see above)
+      if command -v mpy-cross >/dev/null 2>&1; then
+        mpy-cross -o "$build/$name.check.mpy" "$file"
+      elif command -v python3 >/dev/null 2>&1; then
+        python3 -c "import sys; compile(open(sys.argv[1], 'rb').read(), sys.argv[1], 'exec')" "$file"
+      fi || {
+        echo "$file does not compile (nothing sent)"
+        exit 1
+      }
+      ;;
     *) keep=$source_only ;;
   esac
   # Each file lands as name.part and is renamed once every copy is through:

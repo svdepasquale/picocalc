@@ -81,7 +81,8 @@ tested on a PicoCalc.
 Deploy with `tools/deploy.sh` (needs `mpremote` and `mpy-cross`: `brew install
 micropython`): it compiles the modules to `.mpy` for the firmware's bytecode
 (they load 5-11x faster than `.py`: the launcher is up 2.4 s after power-on
-instead of 4.2), keeps `main.py`, `go.py` and `default_style.py` as source,
+instead of 4.2), keeps `main.py`, `go.py` and `default_style.py` as source
+(parsed first: one that does not compile stops the deploy, nothing sent),
 copies with the panel refresh stopped and restarts the device;
 `tools/deploy.sh --py` sends plain sources. `tests/` stays on the computer.
 `sd/apps/hello.py` is a sample app: copy it to `/sd/apps/` on the card.
