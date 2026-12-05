@@ -80,9 +80,13 @@ def rm_tree(path):
 
 # module attributes stubbed for a test and put back after it
 
+# What swap() records for an attribute the module has no value for: a plain
+# None would be indistinguishable from an attribute whose real value is None.
+MISSING = object()
+
 
 def swap(module, attrs):
-    # Stub module attributes; returns what unswap() puts back (None: a
+    # Stub module attributes; returns what unswap() puts back (MISSING: a
     # builtin such as open or print, whose stub is deleted again). A name
     # the module does not have is a typo or an old name: only the builtins
     # a test shadows on purpose may be new.
@@ -90,14 +94,14 @@ def swap(module, attrs):
     for name in attrs:
         if not hasattr(module, name) and name not in ("open", "print", "bytearray"):
             raise AttributeError(name)
-        old[name] = getattr(module, name, None)
+        old[name] = getattr(module, name, MISSING)
         setattr(module, name, attrs[name])
     return old
 
 
 def unswap(module, old):
     for name in old:
-        if old[name] is None:
+        if old[name] is MISSING:
             delattr(module, name)
         else:
             setattr(module, name, old[name])
