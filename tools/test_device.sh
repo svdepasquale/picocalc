@@ -2,10 +2,15 @@
 # Run the host tests on the PicoCalc, one test file at a time.
 # The device compiles a script completely in RAM: the one 110 KB test file the
 # suite used to be failed there with MemoryError, so it is split by area and
-# each area runs alone. A run sends tests/harness.py and one tests/test_*.py as
-# a single script (the area file's `from harness import *` finds no module on
-# the device and goes on with the harness text in front of it) through
-# `mpremote resume run`; line numbers in a traceback count from harness.py.
+# each area runs alone. A run concatenates tools/stop_refresh.py, harness.py
+# and one tests/test_*.py into one script, sent with `mpremote resume run` (the
+# area file's `from harness import *` finds no module on the device and goes on
+# with the harness text in front of it). In that script tools/stop_refresh.py
+# comes first, then harness.py and the area file, each after one blank line:
+# line numbers in a traceback count from stop_refresh.py, and this tool prints,
+# per file, what to subtract to get the harness or the area file line. The
+# imports in a test file load the modules on the device's flash, not this
+# working copy: run tools/deploy.sh first.
 # The device is reset before each file: runs share the REPL's globals and
 # heap, so the second file re-ran the first one's tests and the later ones
 # failed with MemoryError (2026-10-07). Never a soft reset: one leaves the
@@ -48,6 +53,9 @@ for file in "$@"; do
   # reset around every write); the reset before the next file restores it,
   # the one after the loop restores it after the last file.
   { cat "$root/tools/stop_refresh.py"; echo; cat "$root/tests/harness.py"; echo; cat "$file"; } > "$script" || { status=1; continue; }
+  h=$(( $(wc -l < "$root/tools/stop_refresh.py") + 1 ))
+  a=$(( $(cat "$root/tools/stop_refresh.py" "$root/tests/harness.py" | wc -l) + 2 ))
+  echo "(harness line = traceback line - $h;  ${file##*/} line = traceback line - $a)"
   fresh || { echo "device not answering after a reset"; status=1; break; }
   # shellcheck disable=SC2086
   $limit mpremote ${PICOCALC_PORT:+connect "$PICOCALC_PORT"} resume run "$script" 2>&1 | tee "$log"
