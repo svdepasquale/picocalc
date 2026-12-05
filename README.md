@@ -190,7 +190,7 @@ PICOCALC logo in square blocks and the clock's digits as solid blocks.
 
 ## Keys
 Menus, viewers and pagers react to single keys, no Enter:
-- viewers (`ai.view()`, `n.view()`, `t.view()`, `mp.browse()`):
+- viewers (`ai.view()`, `n.view()`, `t.view()`):
   `n`/→/space next, `p`/← prev, `d`/↑/Enter detail, `q`/↓/Esc quit,
   digits + Enter jump to an item
 - pagers ("-- more --"): any key continues, `q`/Esc stops
