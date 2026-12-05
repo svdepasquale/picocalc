@@ -32,7 +32,7 @@ MAX_SUMMARY_CHARS = 480
 DEFAULT_PREVIEW_CHARS = 110
 DEFAULT_ITEMS_PER_FEED = 2
 MAX_FEEDS = 12
-MODULE_VERSION = "2026-12-02.1"
+MODULE_VERSION = "2026-12-04.1"
 
 DEFAULT_FEEDS = [
     {"name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
@@ -689,7 +689,11 @@ def _fetch_feed(name, url, per_feed, requests):
                 pass
     # decoded once the response, and its TLS buffers, are gone: the text is
     # a second copy of the body
-    xml_text = _decode_text(buf, got)
+    try:
+        xml_text = _decode_text(buf, got)
+    except MemoryError:  # this feed only: the ones before it stay
+        print("Out of memory.")
+        return []
     del buf
 
     if not xml_text:

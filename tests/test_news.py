@@ -213,6 +213,25 @@ def test_fetch_feed_parse_out_of_memory():
     check("feed parsed", [i["title"] for i in rss_news._fetch_feed("F", "https://f", 2, req)], ["One"])
 
 
+def test_fetch_feed_decode_out_of_memory():
+    # the decode makes a second copy of the body: a MemoryError there skips
+    # that feed, as one while parsing does
+    body = b"<rss><channel><item><title>One</title></item></channel></rss>"
+    real_decode = rss_news._decode_text
+
+    def no_memory(buf, got):
+        raise MemoryError("memory allocation failed")
+
+    rss_news._decode_text = no_memory
+    try:
+        req = ScriptedRequests([HttpResponse(200, body)])
+        check("decode oom skips the feed", rss_news._fetch_feed("F", "https://f", 2, req), [])
+    finally:
+        rss_news._decode_text = real_decode
+    req = ScriptedRequests([HttpResponse(200, body)])
+    check("feed decoded", [i["title"] for i in rss_news._fetch_feed("F", "https://f", 2, req)], ["One"])
+
+
 def test_latest_pages_once():
     pages = []
     saved_config = rss_news.CONFIG_FILE
