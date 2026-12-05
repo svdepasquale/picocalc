@@ -359,6 +359,57 @@ class QuietTerm:
         return 1
 
 
+def test_off_key_wait_feeds_the_tick():
+    # The music in the background fills at most two buffer steps (2048
+    # frames) a tick: a 22,050 Hz track needs one every ~93 ms, which a
+    # pass of OFF_POLL_MS plus the key poll misses. With the screen off a
+    # key wait keeps its 10 ms pace while a tick is set, and polls slowly
+    # (OFF_POLL_MS) only when there is nothing to feed.
+    calls = [0]
+    clock = [0]
+    waits = []
+
+    def fake_sleep(ms):
+        waits[-1].append(ms)
+        clock[0] += ms
+
+    def feed():
+        calls[0] += 1
+
+    def key_wait(tick):
+        # A silent 1 s key wait on a fake clock: the tick's calls and the
+        # sleeps it took.
+        waits.append([])
+        calls[0] = 0
+        clock[0] = 0
+        pu._TICK[0] = tick
+        pu._key_byte(timeout_ms=1000)
+        return (calls[0], min(waits[-1]), max(waits[-1]))
+
+    def body(fake):
+        old = swap(
+            pu,
+            {
+                "ticks_ms": lambda: clock[0],
+                "sleep_ms": fake_sleep,
+                "_poll_byte": lambda: None,
+                "_services": lambda now, waiting: None,
+            },
+        )
+        try:
+            pu._OFF[0] = [None, None, None, clock[0], False, None]
+            fed = key_wait(feed)
+            check("screen off, a tick to feed: a pass every 10 ms", (fed[0] >= 90, fed[1], fed[2]), (True, 10, 10))
+            bare = key_wait(None)
+            check("screen off, nothing to feed: the slow poll", (bare[0], bare[1], bare[2]), (0, pu.OFF_POLL_MS, pu.OFF_POLL_MS))
+        finally:
+            unswap(pu, old)
+            pu._TICK[0] = None
+            pu._OFF[0] = None
+
+    with_pico(body)
+
+
 def test_input_waits_do_the_idle_work():
     # input() reads through _ScreenTerm.readinto(), not _key_byte(): under the
     # launcher it runs the tick and the services too (in the calculator the

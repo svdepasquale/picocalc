@@ -18,7 +18,7 @@ HTTP_TIMEOUT = 15
 USER_AGENT = "PicoCalc"
 CLOCK_CONFIG_FILE = "clock_config.json"
 MIN_SYNCED_YEAR = 2024
-MODULE_VERSION = "2026-11-10.1"
+MODULE_VERSION = "2026-12-04.1"
 
 _QUIT_KEYS = ("q", "Q", "esc", "eof")
 _ESC_WAIT_MS = 30
@@ -783,7 +783,9 @@ def _key_byte(timeout_ms=None):
             _services(now, timeout_ms != 0)
         if timeout_ms is not None and ticks_diff(now, start) >= timeout_ms:
             return None
-        sleep_ms(OFF_POLL_MS if _OFF[0] is not None else 10)
+        # the long sleep only where nothing needs feeding: a tick (the music
+        # in the background) fills a step every pass, screen off as well as on
+        sleep_ms(OFF_POLL_MS if _OFF[0] is not None and _TICK[0] is None else 10)
 
 
 def _decode_key(first, next_byte):
@@ -1419,7 +1421,7 @@ def _input_idle():
         pass
 
 
-OFF_POLL_MS = 100  # key poll period while the screen is off
+OFF_POLL_MS = 100  # key poll period while the screen is off and no tick is set
 DIM_LEVEL = 1  # backlight while dimmed
 WIFI_SLEEP_MS = 60000  # screen off this long in a key wait: Wi-Fi off too
 POWER_KEY = 0x91  # the keyboard MCU's code for a short press of the power button
