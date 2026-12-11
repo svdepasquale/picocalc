@@ -17,7 +17,7 @@ from pico_utils import clean as _clean, sort_by as _sort_by
 from pico_utils import GREY
 
 
-MODULE_VERSION = "2026-10-12.3"
+MODULE_VERSION = "2026-12-11.1"
 VIEW_MAX = 32768  # bytes the viewer reads from one file
 EDIT_MAX = 32768  # the editor holds the whole file in RAM, several times over
 _DIR = 0x4000
@@ -26,8 +26,9 @@ _FOOTER = (
     (("Enter", "open"), ("←", "up"), ("e", "edit"), ("r", "run"), ("d", "delete")),
     (("n", "new file"), ("m", "new folder"), ("editor", "^S save, Esc quit")),
 )
-# Control bytes the terminal would act on instead of drawing.
-_CONTROL = ("\x00", "\x07", "\x08", "\x0b", "\x0c", "\x1b")
+# Control bytes the terminal would act on instead of drawing (SO and SI too):
+# every one but tab, line feed and carriage return, which text_lines lays out.
+_CONTROL = tuple(chr(code) for code in range(32) if code not in (9, 10, 13)) + ("\x7f",)
 
 
 # ── paths and listing ───────────────────────────

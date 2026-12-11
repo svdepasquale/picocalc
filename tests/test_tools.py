@@ -403,6 +403,7 @@ def test_files_text():
         ["    ab", "cdef", "", "    x?", "y"],
     )
     check("crlf", files.text_lines("a\r\nb"), ["a", "b"])
+    check("every control byte as ?", files.text_lines("a\x0eb\x0f\x05\x7fc"), ["a?b???c"])
 
 
 class ReadSpy:
