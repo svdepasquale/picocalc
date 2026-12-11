@@ -205,7 +205,11 @@ def test_digest_text_and_lines():
     check("blocks", blocks, _DIGEST_BLOCKS)
     lines = [line.replace("\x1b[0m", "").replace("\x1b[38;5;14m", "S:").replace("\x1b[38;5;15m", "H:").replace("\x1b[38;5;8m", "M:")
              for line in rss_news._digest_lines(blocks[:5] + blocks[-1:])]
-    check("first lines", lines[:7], ["Giorno calmo: meteo & altro...", "", "S:AI e tecnologia", "", "H:Titolo «uno»", "M:Fonte · 3 mar, 08:05", "Prima riga con a capo e spazi,"])
+    check("first lines", lines[:6], ["Giorno calmo: meteo & altro...", "", "S:AI e tecnologia", "", "H:Titolo «uno»", "M:Fonte · 3 mar, 08:05"])
+    # wrapped to the screen: 32 columns on the host, 52 on the PicoCalc
+    paragraph = lines[6 : lines.index("", 6)]
+    check("the paragraph", " ".join(paragraph), "Prima riga con a capo e spazi, 5EUR e [40;1H fine.")
+    check("its lines fit", max(len(line) for line in paragraph) <= pu.DISPLAY_WIDTH, True)
     check("small print after a paragraph: a gap", lines[-2:], ["", "M:2 storie da 2 fonti · Modello"])
     check("lines fit", max(len(pu.clean(line)) for line in rss_news._digest_lines(blocks)) <= pu.DISPLAY_WIDTH + 12, True)
     check("a bare < is text", rss_news._digest_text("<p>a < b</p>".split("<")), ["pa < b"])
