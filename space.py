@@ -4,6 +4,7 @@ fires the special weapon the pods give: missiles or a beam. A boss closes
 every level. p, Esc or q pause (then q quits), n switches the Nokia LCD
 look, m the sound. The best score is kept on the SD card (games.py)."""
 
+import gc
 import random
 
 import games
@@ -17,7 +18,7 @@ try:
 except ImportError:  # CPython: the game logic only
     framebuf = None
 
-MODULE_VERSION = "2026-12-03.1"
+MODULE_VERSION = "2026-12-11.1"
 
 S = 3  # screen pixels per game pixel: the Nokia's chunky look
 FW = 106  # field, in game pixels
@@ -720,9 +721,13 @@ def play():
         return games.best("space")
     pad = _Pad()
     sound = _Sound()
-    view = View(screen.fb)
+    view = None
     best = games.best("space")
     try:
+        # its 8 KB band and the sprites: a MemoryError here still gives the
+        # screen and the speakers back (finally)
+        gc.collect()
+        view = View(screen.fb)
         view.nokia(bool(games.option("nokia", False)))
         while True:
             w = World()
@@ -736,7 +741,8 @@ def play():
             if not games.game_over(pad, sound, w.score, best, new, extra):
                 break
     finally:
-        view.nokia(False)
+        if view is not None:
+            view.nokia(False)
         sound.close()
         screen.close()
         games.flush(True)

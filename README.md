@@ -56,7 +56,7 @@ From the sources instead: "First-time setup" below, or `tools/deploy.sh`.
 - `space.py` → Space Raid, a side-scrolling shooter after the Nokia's Space Impact
 - `pico_utils.py` → shared display/keys/IO utilities (used by other modules)
 - `wifi_manager.py` → connect logic + interactive setup
-- `openrouter_ai.py` → OpenRouter API client + compact chat output
+- `ai_chat.py` → Claude chat (Anthropic Messages API) or any OpenAI-compatible server, compact chat output
 - `rss_news.py` → RSS reader with preview-first output + manual feed management
 - `sys_status.py` → RAM, flash, uptime, IP, CPU diagnostics
 - `clock_ntp.py` → NTP sync, local time, timer, countdown
@@ -89,12 +89,12 @@ copies with the panel refresh stopped and restarts the device;
 
 Data files created automatically:
 - `/wifi_credentials.json` → saved Wi-Fi networks
-- `/openrouter_config.json` → AI key, model, system prompt
+- `/ai_config.json` → Anthropic key, model, effort, system prompt, a local server (with its own key)
 - `/rss_feeds.json` → RSS feed list + display settings
 - `/clock_config.json` → UTC offset
 - `/notes_data.json` → saved notes/todo items
 - `/weather_config.json` → location (lat, lon, name)
-- `/miniflux_config.json` → Miniflux URL + API key (optional)
+- `/miniflux_config.json` → Miniflux URL + API key, digest category (optional)
 - `/sd/games.json` → the games' best scores and switches (on flash, `/games.json`, when there is no card, joined to the card's once one is in; an old `/snake.json` is read once)
 - `/settings.json` → brightness, keyboard light, dim/screen-off delays, Wi-Fi at start (Settings)
 
@@ -214,36 +214,49 @@ Menus, viewers and pagers react to single keys, no Enter:
 - `w.ver()` → print module version
 - `w.help()` / `w.h()` → short command list
 
-## OpenRouter AI setup
+## AI chat (Claude)
 Order of use:
 - Connect Wi-Fi first, then use AI commands.
 
 1. Make sure Wi-Fi is connected (`w.st()`).
 2. Import AI module:
-	- `import openrouter_ai as ai`
-3. Save your key:
-	- `ai.set_api_key('sk-or-v1-...')`
-4. (Optional) choose a model:
-	- `ai.set_model('openai/gpt-4o-mini')`
+	- `import ai_chat as ai`
+3. Save your Anthropic API key (platform.claude.com → Settings → API keys;
+   make one just for the PicoCalc, so it can be revoked alone):
+	- `ai.set_api_key('sk-ant-...')`
+4. (Optional) choose a model or how hard it thinks:
+	- `ai.set_model('claude-sonnet-5-5')`, `ai.set_effort('medium')`
 5. Ask a question:
 	- `ai.ask('Explain DNS in simple words')`
 
-Default model: `anthropic/claude-sonnet-5.5` on OpenRouter ($2 / $10 per
-million input / output tokens: about 0.3 cents per short answer).
-Replies stream in as they are generated, word-wrapped to the screen.
-A question already sent can't be cancelled from the keyboard.
+Default model: Claude Opus 5.5 (`claude-opus-5-5`, $4 / $20 per million
+input / output tokens) at `low` effort: a short answer measured about 70
+input and 350 output tokens, thinking included, under a cent.
+Effort (`low`, `medium`, `high`, `xhigh`, `max`) sets how long Claude
+thinks: higher is slower and dearer (thinking is billed as output), and the
+token limit and the wait for the first word grow with it (measured from a
+Mac: under a second at `low`, 5 s at `high` on a two-part maths question;
+on the PicoCalc a short reply at `low` took about 4 s, connection included).
+Replies stream in as they are generated, word-wrapped to the screen; q or
+Esc stops one while it streams (not during the wait for its first word).
+When Claude's safety filter would decline a question, another Claude model
+can answer it on the same stream, shown as `(answered by ...)`: the API's
+server-side fallback, a beta the module stops asking for if the API retires
+it. A reply the filter declines anyway shows
+`(declined by the safety filter)` and is not kept.
 Prompt and response size limits reduce memory pressure.
 
 ### AI commands
-- `import openrouter_ai as ai`
+- `import ai_chat as ai`
 - `ai.ask('your question')` → one request
 - `ai.chat()` → prompt loop (`Q>`; empty line exits)
 - `ai.chat_view()` → prompt loop + open viewer after each answer
 - `ai.responses()` → list cached recent responses
 - `ai.resp_clear()` → clear cached responses to free RAM
 - `ai.view(1)` / `ai.v(1)` → continuous response browser
-- `ai.set_api_key('sk-or-v1-...')` → save API key
-- `ai.set_model('openai/gpt-4o-mini')` → set default model
+- `ai.set_api_key('sk-ant-...')` → save the Anthropic API key
+- `ai.set_model('claude-sonnet-5-5')` → set the Claude model
+- `ai.set_effort('medium')` → how hard Claude thinks (`low` by default)
 - `ai.set_system_prompt('...')` → save custom response style/rules
 - `ai.clear_system_prompt()` → remove custom system prompt
 - `ai.presets()` → list quick style presets
@@ -251,18 +264,20 @@ Prompt and response size limits reduce memory pressure.
 - `ai.mem_on()` / `ai.mem_off()` → enable/disable short rolling memory
 - `ai.mem_status()` → show memory state and usage
 - `ai.mem_clear()` → clear memory buffer
-- `ai.show_config()` → show model, key presence, endpoint, streaming
+- `ai.show_config()` → show model, effort, key presence, endpoint, streaming
 - `ai.set_endpoint('http://192.168.1.20:8080/v1/chat/completions')` → any
-  OpenAI-compatible server (llama-server, LM Studio); no key needed there,
-  and the OpenRouter key is only ever sent to OpenRouter;
-  `ai.set_endpoint(url, 'key')` if that server wants its own key (kept with
-  the URL, dropped when it changes); `ai.set_endpoint()` → back to OpenRouter
+  OpenAI-compatible server instead of Claude (llama-server, LM Studio, or
+  OpenRouter); no key needed on your network, and the Anthropic key is
+  only ever sent to api.anthropic.com;
+  `ai.set_endpoint(url, 'key', 'model')` if that server wants its own key
+  and a model name (kept with the URL, dropped when it changes);
+  `ai.set_endpoint()` → back to Claude
 - `ai.set_stream(False)` → wait for whole replies (for servers that don't stream)
 - `ai.ver()` / `ai.help()` / `ai.h()`
 
 System prompt behavior:
 - default system prompt is optimized for concise, small-screen output
-- custom system prompt is saved in `openrouter_config.json`
+- custom system prompt is saved in `ai_config.json`
 - used on every request before memory/user messages
 
 Preset names:
@@ -343,6 +358,25 @@ it is stored in plain text on flash. It goes only over verified TLS to a
 server on the internet (pico_net's roots; a server on the LAN is not
 checked). Revoke it if the device is lost. A 401 stops at
 once without retrying. Long articles are fetched one at a time.
+
+#### Digests
+If a Miniflux category collects digests (one long entry per topic, written
+by a summarizer: an overview, sections, headlines with their source and a
+paragraph each), News opens on them:
+- `n.mf_setup('https://feed.example.com', 'API-KEY', 'Digests')` → the
+  category's title (any case); its id is looked up once and kept
+- `n.digests()` → the newest 9 (`"digests": n` in `/miniflux_config.json`,
+  1-20): ↑/↓ choose, Enter reads one, `d` marks it read on the server, `r`
+  reloads, `f` goes on to the feeds and the unread list
+- a digest reads as the summarizer wrote it, sections and headlines in
+  colour, sources and times in grey; images, links and emoji are left out
+- Miniflux's entry list always carries each entry's whole text (about
+  11 KB of JSON a digest): the list is read entry by entry, never whole;
+  when the texts don't all fit in memory only the titles are kept and each
+  digest is fetched alone when opened. Measured on the PicoCalc: with every
+  text kept the list came up in 16-24 s and a digest then opens at once;
+  with titles only the list took 7 s and each digest 5.5 s more. Below
+  200 KB of free memory News first unloads the apps that sit idle
 
 ## System status
 - `import sys_status as s`
@@ -736,10 +770,11 @@ has 10 seconds for a request and may not stall a transfer for longer.
   PicoCalc to be switched on again and then restarts.
 
 ## Security
-- Requests that carry a key (OpenRouter, a Miniflux token, a custom AI
-  endpoint's key) to a server on the internet check its TLS certificate
+- Requests that carry a key (the Anthropic key, a Miniflux token, a custom
+  AI endpoint's key) to a server on the internet check its TLS certificate
   against five roots built into `pico_net.py` (Google Trust Services R1/R4,
-  ISRG X1/X2/YE: OpenRouter and Let's Encrypt sites). That costs 1.4-3.7 s per
+  ISRG X1/X2/YE: api.anthropic.com, OpenRouter and Let's Encrypt sites).
+  That costs 1.4-3.7 s per
   request and needs the clock set (the launcher sets it from NTP; the
   check tries once more itself). A server signed by another authority is
   refused with `certificate check failed` (until its root is added to
@@ -747,7 +782,12 @@ has 10 seconds for a request and may not stall a transfer for longer.
   plain http to a server on the internet. Feeds and weather carry no key
   and are not checked (faster).
 - Redirects keep the timeout, stop after three and never carry a key to
-  another server.
+  another server; one that would carry a request's body (a question to the
+  AI) to another server is refused.
+- The TLS key exchange is classical (ECDHE): the firmware's mbedTLS 3.6 has
+  no post-quantum key exchange (ML-KEM), so recorded traffic could one day
+  be read by a quantum computer. Give the device keys of its own, scoped
+  and revocable.
 - Text from outside (feed titles, AI replies, place names, Wi-Fi names, file
   names) loses its control characters before it reaches the screen: an
   escape sequence could otherwise drive the firmware terminal past the
@@ -768,9 +808,9 @@ firmware; older driver builds keep it on flash. If yours is on flash, do
 - If version mismatch after upload: reset or reconnect REPL, then `w.ver()`.
 - If AI says `certificate check failed`: the server's certificate is not signed by a root in `pico_net.py` (the provider changed CA): add its root there.
 - If AI says `clock not set: can't check the certificate`: Wi-Fi is up but NTP failed: Clock → `s`, then try again.
-- If AI says `No API key.`: run `ai.set_api_key('sk-or-v1-...')`.
-- If OpenRouter returns HTTP error: verify key/model and internet access.
-- If a network app says `Missing urequests.`: `pico_net.py`, the toolkit's HTTP client, is missing on the Pico: copy it again.
+- If AI says `No API key.`: run `ai.set_api_key('sk-ant-...')`.
+- If AI says `HTTP: 401`: the key is wrong or revoked; `HTTP: 429` or `529`: rate limit or overload, try again later; other errors print the API's message (`Err: ...`).
+- If a network app says `Missing pico_net`: the toolkit's HTTP client is missing on the Pico: deploy again (`tools/deploy.sh pico_net.py`).
 - If RSS returns no items: try `n.latest(1)` to test one source only.
 - If feed fails repeatedly: remove and re-add URL (`n.rm_feed(...)`, `n.add_feed(...)`).
 - If NTP sync fails: check Wi-Fi connection, retry `c.sync()`.
@@ -800,8 +840,8 @@ import snake               # snake.p()
 import tetris              # tetris.p()
 import space               # space.p()
 import wifi_manager as w   # w.ac() w.acs() w.st() w.saved()
-import openrouter_ai as ai # ai.ask() ai.chat() ai.v()
-import rss_news as n       # n.l() n.r(1) n.v(1) n.f() n.mf()
+import ai_chat as ai       # ai.ask() ai.chat() ai.v()
+import rss_news as n       # n.l() n.r(1) n.v(1) n.f() n.mf() n.digests()
 import sys_status as s     # s.a() s.ram() s.df() s.ls() s.bat()
 import clock_ntp as c      # c.n() c.d() c.ts() c.tp() c.live()
 import notes as t          # t.l() t.s(1) t.v(1)

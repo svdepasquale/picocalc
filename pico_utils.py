@@ -18,7 +18,7 @@ HTTP_TIMEOUT = 15
 USER_AGENT = "PicoCalc"
 CLOCK_CONFIG_FILE = "clock_config.json"
 MIN_SYNCED_YEAR = 2024
-MODULE_VERSION = "2026-12-04.1"
+MODULE_VERSION = "2026-12-11.1"
 
 _QUIT_KEYS = ("q", "Q", "esc", "eof")
 _ESC_WAIT_MS = 30
@@ -1131,20 +1131,14 @@ def safe_input(prompt):
 
 def http_module():
     # The toolkit's own client (pico_net): it checks TLS where a key goes and
-    # keeps keys and timeouts across redirects; requests is the fallback.
+    # keeps keys and timeouts across redirects. No fallback: the firmware's
+    # requests would send the keys over unchecked TLS, and on to redirects.
     try:
         import pico_net
-
-        return pico_net
     except ImportError:
-        pass
-    try:
-        import urequests as requests
-    except ImportError:
-        print("Missing urequests.")
-        print("Install: import mip; mip.install('urequests')")
+        print("Missing pico_net: deploy the toolkit again.")
         return None
-    return requests
+    return pico_net
 
 
 def http_request(requests, method, url, timeout=HTTP_TIMEOUT, **kwargs):

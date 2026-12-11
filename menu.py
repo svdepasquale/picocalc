@@ -4,7 +4,7 @@ import gc
 import sys
 
 import gfx
-from pico_utils import DISPLAY_WIDTH
+from pico_utils import DISPLAY_WIDTH, clean as _clean
 from pico_utils import ensure_screen as _ensure_screen
 from pico_utils import key_bar as _key_bar, load_json as _load_json, paint as _paint
 from pico_utils import read_key as _read_key, read_line as _read_line
@@ -19,15 +19,19 @@ from pico_utils import settings as _settings, ticks_diff as _ticks_diff, ticks_m
 from pico_utils import BLACK, BCYAN, BWHITE, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-03.1"
+MODULE_VERSION = "2026-12-11.2"
 LOW_MEMORY = 60000  # below this, idle apps are unloaded before opening another
+# News's digests want more: below this, idle apps go before they load. On the
+# device (2026-12-11) the load kept every text from 265 KB free, went titles
+# only at 163 KB and stopped at 122 KB; with every app loaded 115 KB were left.
+DIGEST_MEMORY = 200000
 REFRESH_MS = 30000  # status bar refresh while the menu waits
 WAIT_MS = 1000  # the menu looks at the status this often (a background join)
 READY_MS = [None]  # ticks_ms() when the menu was first drawn
 _BACK = ("q", "Q", "esc", "eof")
 _APP_MODULES = (
     "wifi_manager",
-    "openrouter_ai",
+    "ai_chat",
     "rss_news",
     "weather",
     "notes",
@@ -55,15 +59,21 @@ def _mem_free():
         return 1 << 30
 
 
+def _unload_idle(keep):
+    # Every app module but `keep` and those whose service or tick runs (a new
+    # import of one would be a second copy, its work still running).
+    work = _background_work()
+    for other in _APP_MODULES:
+        mod = sys.modules.get(other)
+        if other != keep and mod is not None and not _working(mod, work):
+            del sys.modules[other]
+    gc.collect()
+
+
 def _load(name):
     gc.collect()
     if name not in sys.modules and _mem_free() < LOW_MEMORY:
-        work = _background_work()
-        for other in _APP_MODULES:
-            mod = sys.modules.get(other)
-            if other != name and mod is not None and not _working(mod, work):
-                del sys.modules[other]
-        gc.collect()
+        _unload_idle(name)
     return __import__(name)
 
 
@@ -107,11 +117,21 @@ def _wifi():
 
 
 def _ai():
-    _load("openrouter_ai").chat()
+    _load("ai_chat").chat()
 
 
 def _news():
     n = _load("rss_news")
+    if n.has_digests():
+        # the day's Miniflux digests first; f (or a failed fetch) leads to
+        # the feeds and the plain unread list below
+        if _mem_free() < DIGEST_MEMORY:
+            _unload_idle("rss_news")
+        key = n.digests()
+        if key is None:
+            _wait_key()
+        elif key != "f":
+            return
     while True:
         key = _choose(
             "News",
@@ -144,10 +164,16 @@ def _weather():
     def body():
         m.report(3)  # now and the forecast, one request
 
+    fetch = True
     while True:
-        key = _choose("Weather", body, (("r", "refresh"), ("c", "city")))
+        if fetch:
+            key = _choose("Weather", body, (("r", "refresh"), ("c", "city")))
+        else:
+            key = _read_key()  # a stray key: no new request, the screen stays
+            key = None if key in _BACK else key
         if key is None:
             return
+        fetch = key in ("r", "c")
         if key == "c":
             city = _read_line("City then Enter: ")
             if city:
@@ -286,9 +312,13 @@ def _hint_wifi():
 
 
 def _hint_ai():
-    config = _load_json("openrouter_config.json") or {}
-    model = config.get("model")
-    return str(model).split("/")[-1] if model else ""
+    config = _load_json("ai_config.json") or {}
+    if config.get("endpoint"):
+        return str(config.get("endpoint_model") or "local")
+    if not config.get("key"):
+        return ""
+    model = str(config.get("model") or "claude-opus-5-5")
+    return model[7:] if model.startswith("claude-") else model
 
 
 def _hint_weather():
@@ -392,11 +422,11 @@ _ABOUT = {
         (("c", "connect"), ("s", "saved"), ("f", "forget")),
     ),
     "2": (
-        "Ask Claude, or any OpenRouter model or a server on your network. Answers appear as they are written.",
+        "Ask Claude (Opus unless you pick another) or a server on your network. Answers appear as they are written.",
         (("Enter", "send"), ("empty line", "back")),
     ),
     "3": (
-        "Headlines from your RSS feeds and unread entries from Miniflux, one story per screen.",
+        "Headlines from your RSS feeds and Miniflux. With a digest category set, it opens on the day's digests.",
         (("f", "feeds"), ("m", "Miniflux"), ("v", "last list"), ("d", "mark read")),
     ),
     "4": (
@@ -605,7 +635,7 @@ def _launch(index):
         print("Out of memory.")
         _wait_key()
     except Exception as error:
-        print("Error:", error)
+        print("Error:", _clean(error))
         _wait_key()
 
 
@@ -617,7 +647,7 @@ def _autoconnect():
     try:
         _load("wifi_manager").start_join()
     except Exception as error:
-        print("WiFi:", error)
+        print("WiFi:", _clean(error))
 
 
 def run(connect=True):

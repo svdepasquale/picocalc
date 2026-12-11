@@ -102,14 +102,31 @@ def test_redirects():
     serve([answer(301, [("Location", "/new")]), answer(200)], same_origin)
 
     def other_host(conns):
-        pico_net.post("https://a.example.com/x", data=b"body", headers={"X-Auth-Token": "k", "Accept": "*/*"})
+        pico_net.post("https://a.example.com/x", data=b"body", headers={"X-Auth-Token": "k", "x-api-key": "a", "Accept": "*/*"})
         check("303 becomes GET", conns[1].sent.split(b"\r\n")[0], b"GET /y HTTP/1.0")
         check("no key to another host", b"X-Auth-Token" in conns[1].sent, False)
+        check("no Anthropic key either", b"x-api-key" in conns[1].sent, False)
         check("other headers kept", b"Accept: */*" in conns[1].sent, True)
         check("no body", conns[1].sent.endswith(b"\r\n\r\n"), True)
         check("host", conns[1].where[1], "b.example.com")
 
     serve([answer(303, [("Location", "https://b.example.com/y")]), answer(200)], other_host)
+
+    def body_elsewhere(conns):
+        try:
+            pico_net.post("https://a.example.com/x", data=b"a question")
+            got = "sent"
+        except ValueError as error:
+            got = str(error)
+        check("307 with a body to another host", (got, len(conns)), ("refused: redirect with a body to b.example.com", 1))
+
+    serve([answer(307, [("Location", "https://b.example.com/y")]), answer(200)], body_elsewhere)
+
+    def body_same_host(conns):
+        pico_net.post("https://a.example.com/x", data=b"a question")
+        check("308 on the same host: body sent again", conns[1].sent.endswith(b"a question"), True)
+
+    serve([answer(308, [("Location", "/y")]), answer(200)], body_same_host)
 
     def downgrade(conns):
         pico_net.get("https://a.example.com/x", headers={"Authorization": "Bearer k"})
@@ -203,6 +220,12 @@ def test_caps_and_refusals():
     except ValueError as error:
         got = str(error)
     check("no key over plain http to a public host", got, "refused: a key over plain http to feed.example.com")
+    try:
+        pico_net.post("http://api.anthropic.com/v1/messages", headers={"x-api-key": "k"})
+        got = "sent"
+    except ValueError as error:
+        got = str(error)
+    check("nor an Anthropic key", got, "refused: a key over plain http to api.anthropic.com")
 
 
 def test_verify_policy():
@@ -217,6 +240,7 @@ def test_verify_policy():
         ("nas.local", key, None, False),
         ("router.home.arpa", key, None, False),
         ("api.example.com", {"x-auth-token": "k"}, None, True),
+        ("api.anthropic.com", {"X-Api-Key": "k"}, None, True),
         ("example.com", {}, True, True),
         ("example.com", key, False, False),
     )

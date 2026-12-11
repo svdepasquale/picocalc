@@ -350,7 +350,11 @@ def test_snake_plays_to_the_end():
 
     def body(fake, vt):
         pad = ScriptPad([(("m",), ()), (("m",), ())] + [((), ())] * 300)
-        saved = swap(snake, {"_Pad": lambda: pad, "_ticks_ms": ticks})
+        # the food in a corner, off the snake's way: a random cell on its
+        # row was eaten 1.7% of the runs (best 1)
+        game = snake.new_game
+        corner = lambda width, height: game(width, height, FakeRng([]))
+        saved = swap(snake, {"_Pad": lambda: pad, "_ticks_ms": ticks, "new_game": corner})
         sleeps = no_sleep((games, snake))
         keys_from([ord("q")])
         try:
@@ -626,6 +630,39 @@ def test_space_plays_through():
         pu._CONSOLE[0] = None
         unswap(space, saved)
         undo(sleeps)
+
+
+def test_space_no_room_for_the_view():
+    # a MemoryError for the View still gives the screen and speakers back
+    closed = []
+
+    class Part:
+        fb = bytearray(8)
+
+        def __init__(self, name):
+            self.name = name
+
+        def close(self):
+            closed.append(self.name)
+
+    def no_view(fb):
+        raise MemoryError("memory allocation failed")
+
+    got = []
+
+    def body():
+        try:
+            space.play()
+        except MemoryError:
+            got.append("MemoryError")
+
+    saved = swap(space, {"_Screen": lambda: Part("screen"), "_Sound": lambda: Part("sound"), "_Pad": lambda: None, "View": no_view})
+    try:
+        with_store(body)
+    finally:
+        unswap(space, saved)
+    check("raised", got, ["MemoryError"] if space.framebuf is not None else [])
+    check("given back", sorted(closed), ["screen", "sound"] if space.framebuf is not None else [])
 
 
 run(globals())

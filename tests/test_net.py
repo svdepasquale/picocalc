@@ -3,7 +3,7 @@ try:
 except ImportError:  # on the device tools/test_device.sh puts harness.py in front
     pass
 
-# Host checks for wifi_manager, openrouter_ai, weather and pico_utils' network helpers.
+# Host checks for wifi_manager, weather and pico_utils' network helpers.
 # Run from the repo root with either interpreter:
 #   python3 tests/test_net.py
 #   micropython tests/test_net.py
@@ -33,6 +33,11 @@ def test_http_request_timeout():
     check("fallback drops timeout", "timeout" in old.calls[0][2], False)
 
 
+def test_http_module_is_the_toolkits():
+    # never the firmware's requests: unchecked TLS, keys sent on to redirects
+    check("pico_net", pu.http_module().__name__, "pico_net")
+
+
 def test_http_request_user_agent():
     req = FakeRequests()
     pu.http_request(req, "GET", "http://x", headers={"X-Auth-Token": "t"})
@@ -59,173 +64,6 @@ def test_net_error_words():
     ]
     for name, error, want in cases:
         check("net_error " + name, pu.net_error(error), want)
-
-
-# ── openrouter_ai: streaming ────────────────────
-
-import openrouter_ai as ai
-
-
-def test_sse_stream():
-    body = (
-        b": OPENROUTER PROCESSING\n\n"
-        b'data: {"choices":[{"delta":{"content":"Ciao"}}]}\n\n'
-        b'data: {"choices":[{"delta":{"content":" mondo"}}]}\n\n'
-        b'data: {"choices":[{"delta":{}}]}\n\n'
-        b"data: [DONE]\n\n"
-        b'data: {"choices":[{"delta":{"content":"late"}}]}\n\n'
-    )
-    got = []
-    text = ai._sse_text(ChunkRaw(body, 5), got.append)
-    check("sse text", text, "Ciao mondo")
-    check("sse emitted", "".join(got), "Ciao mondo")
-    err = b'data: {"error":{"message":"quota"}}\n\n'
-    check("sse error stops", ai._sse_text(ChunkRaw(err), lambda t: None), "")
-
-
-def test_stream_printer_wraps():
-    out = []
-    printer = ai._StreamPrinter(width=10, out=out.append)
-    printer("one two thr")
-    printer("ee four\nfive")
-    printer.close()
-    check("wrapped lines", "".join(out), "one two\nthree four\nfive\n")
-
-
-def test_stream_printer_keeps_indent():
-    out = []
-    printer = ai._StreamPrinter(width=20, out=out.append)
-    printer("def f(x):\n  ")  # an indent split across two deltas
-    printer("  if x:\n        return  1")
-    printer.close()
-    check("indentation streamed", "".join(out), "def f(x):\n    if x:\n        return 1\n")
-
-
-_SSE_OK = b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n'
-
-
-def _with_ai(config, body):
-    # ask() against a scripted server; returns what openrouter_ai printed
-    saved = (ai.CONFIG_FILE, ai.check_wifi, ai._http_module)
-    out = []
-    ai.CONFIG_FILE = TMP
-    ai.check_wifi = lambda: True
-    ai.print = lambda *a, **k: out.append(" ".join(str(x) for x in a))
-    try:
-        pu.save_json(TMP, config)
-        body()
-    finally:
-        ai.CONFIG_FILE, ai.check_wifi, ai._http_module = saved
-        del ai.print
-        ai._HISTORY[:] = []
-        ai._LAST_RESPONSES[:] = []
-        rm_tmp(TMP)
-    return out
-
-
-def test_ai_json_reply_widths_and_one_pager():
-    # a server that ignores "stream": true answers JSON: its text was lost
-    reply = HttpResponse(200, b'{"choices":[{"message":{"content":"plain"}}]}')
-    reply.headers = {"Content-Type": "application/json"}
-    req = ScriptedRequests([reply])
-
-    def run():
-        ai._http_module = lambda: req
-        check("JSON reply with stream on", ai.ask("q"), "plain")
-
-    _with_ai({"api_key": "k"}, run)
-    got = []
-    body = 'data: {"choices":[{"delta":{"content":"5\u20ac\\tok\u2026"}}]}\n\n'.encode()
-    check("drawn widths", ai._sse_text(ChunkRaw(body), got.append), "5EUR    ok...")
-    shown = []
-    saved = swap(ai, {"_paged_lines": shown.extend, "_screen_header": lambda *args: None})
-    try:
-        ai._render_response_detail({"model": "m", "elapsed_ms": 7, "prompt": "q?", "answer": "a."}, 0, 1)
-    finally:
-        unswap(ai, saved)
-    check("detail: one pager", shown, ["[1/1] m", "ms: 7", "Q:", "q?", "---", "A:", "a."])
-
-
-def test_ai_body_is_utf8_bytes():
-    # requests sends len(data) as Content-Length: a str counts characters,
-    # and MicroPython's json writes accents as raw UTF-8
-    prompt = "perché — caffè"
-    req = ScriptedRequests([HttpResponse(200, _SSE_OK)])
-
-    def run():
-        ai._http_module = lambda: req
-        check("reply", ai.ask(prompt), "ok")
-
-    _with_ai({"api_key": "k"}, run)
-    data = req.calls[0][2]["data"]
-    check("body is bytes", isinstance(data, bytes), True)
-    check("prompt round-trips", ai.json.loads(data.decode())["messages"][-1]["content"], prompt)
-
-
-def test_ai_key_only_to_openrouter():
-    lan = "http://192.168.1.20:8080/v1/chat/completions"
-
-    def auth(config):
-        req = ScriptedRequests([HttpResponse(200, _SSE_OK)])
-
-        def run():
-            ai._http_module = lambda: req
-            ai.ask("hi")
-
-        _with_ai(config, run)
-        return req.calls[0][2]["headers"].get("Authorization") if req.calls else "no request"
-
-    check("OpenRouter gets its key", auth({"api_key": "sk-or"}), "Bearer sk-or")
-    check("LAN server: not the OpenRouter key", auth({"api_key": "sk-or", "endpoint": lan}), None)
-    check("LAN server: its own key", auth({"api_key": "sk-or", "endpoint": lan, "endpoint_key": "lan"}), "Bearer lan")
-    check("look-alike URL", auth({"api_key": "sk-or", "endpoint": "http://x/?openrouter.ai"}), None)
-
-    def run():
-        ai.set_endpoint(lan, "lan")
-        check("key kept with its URL", ai._load_config().get("endpoint_key"), "lan")
-        ai.set_endpoint("http://10.0.0.2/v1/chat/completions")
-        check("new URL drops the old key", "endpoint_key" in ai._load_config(), False)
-        ai.set_endpoint(lan, "lan")
-        ai.set_endpoint()
-        check("back to OpenRouter", ai._load_config(), {"api_key": "sk-or"})
-
-    _with_ai({"api_key": "sk-or"}, run)
-
-
-class FailingRequests:
-    def __init__(self, error):
-        self.error = error
-        self.calls = 0
-
-    def request(self, method, url, **kw):
-        self.calls += 1
-        raise self.error
-
-
-class CutRaw:
-    # hands out `data`, then the connection drops
-    def __init__(self, data, error):
-        self.data, self.error = data, error
-
-    def readinto(self, buf):
-        if not self.data:
-            raise self.error
-        n = len(self.data)
-        buf[:n] = self.data
-        self.data = b""
-        return n
-
-
-def test_ai_network_errors_in_words():
-    def run():
-        ai._http_module = lambda: FailingRequests(OSError(110))
-        check("no reply", ai.ask("hi"), None)
-        text = ai._sse_text(CutRaw(b'data: {"choices":[{"delta":{"content":"Hal"}}]}\n', OSError(104)), lambda t: None)
-        check("text before the cut", text, "Hal")
-
-    out = _with_ai({"api_key": "k"}, run)
-    check("request error", "Err: timed out" in out, True)
-    check("stream cut", "Cut: connection reset" in out, True)
 
 
 # ── weather ─────────────────────────────────────
@@ -369,6 +207,9 @@ def test_wifi_saved_forget():
         check("left", wifi_manager.saved(), ["home"])
         check("forget by name", wifi_manager.forget("home"), True)
         check("unknown", wifi_manager.forget("nope"), False)
+        wifi_manager.save_credentials({"12345678": "p", "b": "p", "c": "p"})
+        check("a name of digits", (wifi_manager.forget("12345678"), wifi_manager.saved()), (True, ["b", "c"]))
+        check("a number still picks by place", (wifi_manager.forget("2"), wifi_manager.saved()), (True, ["b"]))
     finally:
         wifi_manager.CREDENTIALS_FILE = saved
         rm_tmp(TMP)
@@ -679,6 +520,8 @@ def test_wifi_open_networks_and_nine():
     items = [_scan_item("net{}".format(i).encode(), -50 - i) for i in range(12)]
     items.append(_scan_item(b"cafe", -40, auth=0))
     check("auth kept", wifi_manager.scan_networks(FakeWlan(items[:1]))[0], ("net0", -50, 5))
+    twice = FakeWlan([(b"mesh", b"", 1, -85, 3, 0), (b"mesh", b"", 6, -40, 3, 0)])
+    check("a name on two access points: the stronger", wifi_manager.scan_networks(twice), [("mesh", -40, 3)])
     wlan = FakeWlan(items, reach={"cafe": 3})
 
     def run():
@@ -726,37 +569,30 @@ def test_wifi_scan_error_in_words():
 
 
 
-def test_ai_stream_guards():
-    import openrouter_ai as ai
-    saved = (ai._poll_key, ai._ticks_ms)
-    clock = [0]
-    shown = []
+def test_weather_screen_stray_key():
+    # a key the screen does not use leaves it as it is: no new request
+    import menu
 
-    def tick():
-        clock[0] += 60
-        return clock[0]
+    reports = []
 
+    class Weather:
+        def report(self, days):
+            reports.append(days)
+
+    choose_keys = ["x", None]
+    read_keys = ["y", "r"]
+
+    def choose(title, body, keys):
+        body()
+        return choose_keys.pop(0)
+
+    saved = swap(menu, {"_load": lambda name: Weather(), "_choose": choose, "_read_key": lambda *a: read_keys.pop(0)})
     try:
-        ai._ticks_ms = tick
-        ai.print = lambda *a, **k: shown.append(" ".join(str(x) for x in a))
-        ai._poll_key = lambda: None
-        body = b'data: {"choices":[{"delta":{"content":"hi \\u001b[40;1H there"}}]}\n\ndata: [DONE]\n'
-        got = []
-        check("ESC dropped", ai._sse_text(ChunkRaw(body), got.append), "hi [40;1H there")
-        keys = [None, "q"]
-        ai._poll_key = lambda: keys.pop(0) if keys else None
-        lines = b"".join(b'data: {"choices":[{"delta":{"content":"w "}}]}\n' for _ in range(20))
-        got = []
-        check("q stops", ai._sse_text(ChunkRaw(lines), got.append), "w ")
-        check("said so", shown[-1].endswith("(stopped)\x1b[0m"), True)
-        ai._poll_key = lambda: None
-        shown[:] = []
-        got = []
-        check("endless line cut", ai._sse_text(ChunkRaw(b"x" * (ai.MAX_LINE_BYTES + 600), 256), got.append), "")
-        check("cut said", shown[-1], "Cut: line too long")
+        menu._weather()
     finally:
-        ai._poll_key, ai._ticks_ms = saved
-        del ai.print
+        unswap(menu, saved)
+    check("fetched twice: at start and on r", reports, [3, 3])
+    check("every key read", (choose_keys, read_keys), ([], []))
 
 
 def test_wifi_names_with_controls_left_out():

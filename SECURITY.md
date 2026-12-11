@@ -22,9 +22,9 @@ You will receive an acknowledgement within **72 hours** and a status update with
 
 In scope:
 
-- Credential handling in `wifi_manager.py` and `openrouter_ai.py`
-- JSON config files created on the Pico flash (`/wifi_credentials.json`, `/openrouter_config.json`, etc.)
-- Input validation in any module that performs HTTP requests or parses external data (`rss_news.py`, `weather.py`, `openrouter_ai.py`)
+- Credential handling in `wifi_manager.py`, `ai_chat.py` and `rss_news.py` (the Miniflux key)
+- JSON config files created on the Pico flash (`/wifi_credentials.json`, `/ai_config.json`, `/miniflux_config.json`, etc.)
+- Input validation in any module that performs HTTP requests or parses external data (`rss_news.py`, `weather.py`, `ai_chat.py`)
 - The network listener `transfer.py` (the PIN, the paths it accepts, the upload limits)
 - The TLS client `pico_net.py` (certificate checks, redirects, how keys are carried)
 - Memory safety / crash-inducing inputs exploitable remotely (e.g. crafted RSS feeds or AI responses)
@@ -37,4 +37,11 @@ Out of scope:
 
 ## Secrets
 
-API keys (OpenRouter, Miniflux) and Wi-Fi credentials are stored in JSON files on the device's flash. Do not commit these files, and do not share device images without wiping `/wifi_credentials.json`, `/openrouter_config.json` and `/miniflux_config.json`.
+API keys (Anthropic, Miniflux, a local AI server's) and Wi-Fi credentials are stored in JSON files on the device's flash, readable by anyone with the device and a USB cable. Do not commit these files. Before sharing a device image or giving the device away, wipe `/wifi_credentials.json`, `/ai_config.json` and `/miniflux_config.json` (keys and passwords), and the files that say something about you: `/notes_data.json`, `/weather_config.json` (your place), `/rss_feeds.json`, `/settings.json` (the last network's name), `/keylog.txt` (the key test's log) and the screenshots on the SD card (`/sd/screen_*.bmp`).
+
+What leaves the device, and where it goes:
+
+- AI questions, with the chat memory (the last six messages), go to `api.anthropic.com` with the Anthropic key, or to the server set with `ai.set_endpoint()` with that server's own key; never both.
+- The Miniflux key goes only to the Miniflux server set with `mf_setup()`; feed requests go to each feed's server; the weather requests (the city you search for, then its coordinates) to Open-Meteo; NTP to `pool.ntp.org`.
+- A key goes to a server on the internet only over TLS checked against the roots in `pico_net.py`, never over plain http, and never on to another server through a redirect. Feeds and weather carry no key and are not checked.
+- The TLS key exchange is classical (ECDHE): the firmware's mbedTLS 3.6 has no post-quantum key exchange. Use keys made for the device alone, scoped and revocable.

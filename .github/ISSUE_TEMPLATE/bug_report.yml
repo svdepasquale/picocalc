@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for taking the time to file a bug. Please fill in the sections below.
-        For security vulnerabilities, please follow [SECURITY.md](../../SECURITY.md) instead.
+        For security vulnerabilities, please follow [SECURITY.md](https://github.com/svdepasquale/picocalc/blob/main/SECURITY.md) instead.
 
   - type: textarea
     id: summary
@@ -25,7 +25,7 @@ body:
         - gfx / gfx_native
         - pico_net
         - wifi_manager
-        - openrouter_ai
+        - ai_chat
         - rss_news
         - clock_ntp
         - notes
@@ -38,6 +38,10 @@ body:
         - go / main / default_style (start)
         - files
         - apps
+        - games / snake / tetris / space
+        - cal
+        - settings
+        - transfer
         - games
         - snake
         - tetris
@@ -55,8 +59,8 @@ body:
       label: Steps to reproduce
       description: REPL commands or sequence that triggers the issue.
       placeholder: |
-        1. import openrouter_ai as ai
-        2. ai.set_api_key('sk-or-...')
+        1. import ai_chat as ai
+        2. ai.set_effort('high')
         3. ai.ask('hello')
     validations:
       required: true
@@ -80,7 +84,7 @@ body:
     id: board
     attributes:
       label: Board and firmware
-      placeholder: "Pico 2W, MicroPython v1.24.0 on 2024-10-25 (rp2)"
+      placeholder: "Pico 2W, ClockworkPi MicroPython 1.27.0-preview (2025-10-30 build); os.uname().version"
     validations:
       required: true
 

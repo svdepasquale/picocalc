@@ -18,25 +18,49 @@ except ImportError:
     import json
 
 
-CONFIG_FILE = "openrouter_config.json"
-OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-DEFAULT_MODEL = "anthropic/claude-sonnet-5.5"
+CONFIG_FILE = "ai_config.json"
+# Claude through Anthropic's Messages API: the Anthropic key goes to this URL
+# and nowhere else. set_endpoint() points the chat at an OpenAI-compatible
+# server instead (a local llama-server, LM Studio, OpenRouter), with its own key.
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+ANTHROPIC_VERSION = "2026-10-21"
+# When Claude's safety classifiers decline a request, another model answers it
+# on the same stream. A beta: if the API stops taking the header, ask() asks
+# again without it, and leaves it out until the module is loaded again.
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+DEFAULT_MODEL = "claude-opus-5-5"
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_EFFORT = "low"  # a chat: quick first words, short thinking
 DEFAULT_SYSTEM_PROMPT = (
-    "Reply concise, in plain text: no markdown, tables or emoji."
-    " It is read on a small handheld screen."
+    "Reply in plain text, without markdown, tables or emoji, in at most 120 words"
+    " unless asked for more: it is read on a 52-column handheld screen."
 )
 MAX_SYSTEM_CHARS = 220
 MAX_PROMPT_CHARS = 480
 MAX_OUTPUT_CHARS = 1400
+MAX_TOKENS = 1500  # an OpenAI-compatible server's replies
 # per read: a non-streamed reply sends nothing until generation ends
 AI_TIMEOUT = 60
+# Claude's max_tokens and wait per read (s), by effort. Thinking counts toward
+# max_tokens, and the stream says nothing while Claude thinks: measured
+# 2026-12-11 on Opus 5.5, 17-352 thinking tokens for a ~110-word reply at low,
+# 535 at high with 4.7 s without a byte. The text is cut at MAX_OUTPUT_CHARS.
+EFFORT_LIMITS = {
+    "low": (3000, 60),
+    "medium": (6000, 90),
+    "high": (12000, 180),
+    "xhigh": (24000, 300),
+    "max": (32000, 300),
+}
 MAX_LINE_BYTES = 8192  # one streamed line
-MAX_STREAM_MS = 120000  # a reply that streams longer is stopped
+MAX_STREAM_MS = 120000  # a reply that streams longer is stopped (or twice the wait)
 KEY_POLL_MS = 50  # q/Esc while a reply streams
-MODULE_VERSION = "2026-12-03.1"
+MODULE_VERSION = "2026-12-11.1"
 MAX_HISTORY_MESSAGES = 6
 _HISTORY = []
 _MEMORY_ENABLED = True
+_FALLBACKS = [True]  # False once the API refused the beta
+_STOP = [None]  # why the last reply ended (Claude's stop_reason)
 MAX_VIEW_RESPONSES = 5
 VIEW_PREVIEW_CHARS = 180
 _LAST_RESPONSES = []
@@ -44,6 +68,10 @@ PRESET_PROMPTS = {
     "brief": "Reply very concise. Max 4 short bullet points. Plain text.",
     "teacher": "Explain step by step in simple language. Keep each line short.",
     "code": "Focus on practical code help. Use short snippets and concise notes.",
+}
+_STOP_NOTES = {
+    "max_tokens": "(cut: token limit)",
+    "refusal": "(declined by the safety filter)",
 }
 
 
@@ -105,15 +133,15 @@ def _set_config_value(key, value, empty_message, saved_message, show_value=False
 
 
 def set_api_key(api_key):
+    """The Anthropic API key (console: platform.claude.com)."""
     value = str(api_key).strip()
     if value == "":
         print("Empty key.")
         return False
-
+    if not value.startswith("sk-ant-"):
+        print("Note: Anthropic keys start with sk-ant-")
     config = _load_config()
-    config["api_key"] = value
-    if "model" not in config:
-        config["model"] = DEFAULT_MODEL
+    config["key"] = value
     if not _save_config(config):
         return False
     print("API key saved.")
@@ -121,7 +149,20 @@ def set_api_key(api_key):
 
 
 def set_model(model):
+    """The Claude model, e.g. 'claude-opus-5-5' (default) or 'claude-sonnet-5-5'."""
     return _set_config_value("model", model, "Empty model.", "Model:", show_value=True)
+
+
+def set_effort(level):
+    """How hard Claude thinks: low (default), medium, high, xhigh, max. Higher
+    is slower and dearer: thinking is billed as output, and the first word
+    waits for it (5 s at high on a maths question, measured; q stops a reply
+    only once words arrive)."""
+    value = str(level).strip().lower()
+    if value not in EFFORTS:
+        print("Effort:", ", ".join(EFFORTS))
+        return False
+    return _set_config_value("effort", value, "Empty effort.", "Effort:", show_value=True)
 
 
 def set_system_prompt(text):
@@ -130,31 +171,32 @@ def set_system_prompt(text):
     return _set_config_value("system_prompt", text, "Empty prompt.", "System prompt saved.")
 
 
-def _is_openrouter(endpoint):
-    # The only server the OpenRouter key is sent to.
-    return endpoint.startswith("https://openrouter.ai/")
-
-
-def set_endpoint(url=None, key=None):
-    """OpenAI-compatible chat URL, e.g. a local llama-server or LM Studio:
+def set_endpoint(url=None, key=None, model=None):
+    """An OpenAI-compatible chat URL instead of Claude, e.g. a local
+    llama-server or LM Studio:
     set_endpoint('http://192.168.1.20:8080/v1/chat/completions').
-    key: that server's own API key, if it wants one; the OpenRouter key
-    only ever goes to OpenRouter. No argument: back to OpenRouter."""
+    key: that server's own API key, if it wants one (the Anthropic key only
+    ever goes to Anthropic); model: the name that server wants, if any.
+    No argument: back to Claude."""
     config = _load_config()
     value = str(url).strip() if url else ""
     if value and not (value.startswith("http://") or value.startswith("https://")):
         print("Invalid URL.")
         return False
-    config.pop("endpoint_key", None)  # a key belongs to the URL it came with
+    # a key and a model name belong to the URL they came with
+    config.pop("endpoint_key", None)
+    config.pop("endpoint_model", None)
     if value:
         config["endpoint"] = value
         if key:
             config["endpoint_key"] = str(key).strip()
+        if model:
+            config["endpoint_model"] = str(model).strip()
     elif "endpoint" in config:
         del config["endpoint"]
     if not _save_config(config):
         return False
-    print("Endpoint:", _clip(value or OPENROUTER_URL, 44))
+    print("Endpoint:", _clip(value or "Claude", 44))
     return True
 
 
@@ -199,21 +241,29 @@ def p(name):
 
 def show_config():
     config = _load_config()
-    model = config.get("model", DEFAULT_MODEL)
-    has_key = bool(config.get("api_key"))
+    endpoint = config.get("endpoint")
+    if endpoint:
+        model = config.get("endpoint_model") or "default"
+        has_key = bool(config.get("endpoint_key"))
+    else:
+        model = config.get("model") or DEFAULT_MODEL
+        has_key = bool(config.get("key"))
+    effort = config.get("effort") or DEFAULT_EFFORT
     has_system = bool(config.get("system_prompt"))
-    endpoint = config.get("endpoint") or OPENROUTER_URL
     stream = config.get("stream", True)
     print("Model:", model)
+    if not endpoint:
+        print("Effort:", effort)
     print("Key:", has_key)
     print("System:", has_system)
-    print("Endpoint:", _clip(endpoint, 44))
+    print("Endpoint:", _clip(endpoint or "Claude", 44))
     print("Stream:", stream)
     return {
         "model": model,
+        "effort": effort,
         "has_key": has_key,
         "has_system": has_system,
-        "endpoint": endpoint,
+        "endpoint": endpoint or ANTHROPIC_URL,
         "stream": stream,
     }
 
@@ -221,6 +271,18 @@ def show_config():
 def _extract_text(response_json):
     if not isinstance(response_json, dict):
         return None
+
+    content = response_json.get("content")
+    if isinstance(content, list):  # Claude: blocks, the text ones are the reply
+        stop = response_json.get("stop_reason")
+        _STOP[0] = stop if isinstance(stop, str) else None
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "text":
+                text = block.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+        return "".join(parts) if parts else None
 
     choices = response_json.get("choices")
     if not isinstance(choices, list) or not choices:
@@ -339,8 +401,9 @@ def view(index=1):
 def _iter_lines(raw):
     # Lines from a response body read in small chunks (no whole-body buffer).
     # One line is capped: a body with no newline grew until MemoryError.
-    # 64 bytes a read: a socket read waits for its whole buffer, so q/Esc
-    # and the time cap act between reads of keep-alive comments too
+    # 64 bytes a read: a socket read waits for its whole buffer. A read that
+    # ends no line yields b"", so the reader's q/Esc and time checks run
+    # between reads, not only between lines.
     buf = bytearray(64)
     view = memoryview(buf)
     pending = bytearray()
@@ -358,13 +421,21 @@ def _iter_lines(raw):
             start = nl + 1
         if start:
             pending = pending[start:]
-        if len(pending) > MAX_LINE_BYTES:
+        elif len(pending) > MAX_LINE_BYTES:
             raise ValueError("line too long")
+        else:
+            yield b""
     if pending:
         yield bytes(pending)
 
 
 def _delta_text(event):
+    # The text in one streamed event: Claude's text_delta, or an
+    # OpenAI-compatible server's choices[0].delta.content
+    delta = event.get("delta")
+    if isinstance(delta, dict) and delta.get("type") == "text_delta":
+        text = delta.get("text")
+        return text if isinstance(text, str) else None
     choices = event.get("choices")
     if not isinstance(choices, list) or not choices:
         return None
@@ -375,6 +446,25 @@ def _delta_text(event):
     if isinstance(delta, dict) and isinstance(delta.get("content"), str):
         return delta["content"]
     return None
+
+
+def _note_event(event, kind, emit):
+    # Claude's events around the text: True when the reply is over
+    if kind == "message_stop":
+        return True
+    if kind == "message_delta":
+        delta = event.get("delta")
+        if isinstance(delta, dict) and isinstance(delta.get("stop_reason"), str):
+            _STOP[0] = delta["stop_reason"]
+    elif kind == "content_block_start":
+        block = event.get("content_block")
+        if isinstance(block, dict) and block.get("type") == "fallback":
+            # the safety filter declined: another model goes on from here
+            to = block.get("to")
+            name = to.get("model") if isinstance(to, dict) else None
+            emit("\n")
+            print(_paint("(answered by " + _clip(_clean(str(name or "another model")), 30) + ")", GREY))
+    return False
 
 
 def _error_text(err):
@@ -441,12 +531,15 @@ class _StreamPrinter:
             self.lead = True
 
 
-def _sse_text(raw, emit):
-    # OpenAI-style server-sent events -> reply text, emitted as it arrives.
-    # q/Esc stops it (the device keyboard's Ctrl+C acts only while stdin is
-    # read), and so does a stream that goes on too long (keep-alives).
+def _sse_text(raw, emit, limit_ms=MAX_STREAM_MS):
+    # Server-sent events -> reply text, emitted as it arrives: Claude's
+    # (typed events, text in content_block_delta) or an OpenAI-compatible
+    # server's (choices, then [DONE]). q/Esc stops it (the device keyboard's
+    # Ctrl+C acts only while stdin is read), and so does a stream that goes
+    # on too long (keep-alives).
     parts = []
     size = 0
+    _STOP[0] = None
     started = polled = _ticks_ms()
     try:
         for line in _iter_lines(raw):
@@ -457,13 +550,13 @@ def _sse_text(raw, emit):
                     emit("\n")
                     print(_paint("(stopped)", GREY))
                     break
-                if _ticks_diff(now, started) > MAX_STREAM_MS:
+                if _ticks_diff(now, started) > limit_ms:
                     emit("\n")
                     print(_paint("(too long: stopped)", GREY))
                     break
             line = line.strip()
             if not line.startswith(b"data:"):
-                continue  # blank separators and ": keep-alive" comments
+                continue  # blank separators, "event:" lines, ": keep-alive" comments
             data = line[5:].strip()
             if data == b"[DONE]":
                 break
@@ -478,6 +571,11 @@ def _sse_text(raw, emit):
                 print("Err:", _error_text(event["error"]))
                 break
             delta = _delta_text(event)
+            if delta is None:
+                kind = event.get("type")
+                if kind and _note_event(event, kind, emit):
+                    break
+                continue
             if delta:
                 # an ESC in a reply would drive the terminal; and the printer
                 # counts columns: … and € are drawn as three, a tab as a stop
@@ -486,6 +584,8 @@ def _sse_text(raw, emit):
                 parts.append(delta)
                 size += len(delta)
                 if size >= MAX_OUTPUT_CHARS:
+                    emit("\n")
+                    print(_paint("(cut: too long)", GREY))
                     break
     except (OSError, ValueError) as error:
         emit("\n")
@@ -504,7 +604,67 @@ def _event_stream(response):
     return True
 
 
-def ask(prompt, model=None, max_tokens=220, temperature=0.2, use_memory=None):
+def _error_body(response):
+    try:
+        body = response.json()
+    except Exception:
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _about_fallbacks(body):
+    # A 400 about the fallback beta: the API no longer takes it
+    err = body.get("error") if isinstance(body, dict) else None
+    message = str(err.get("message", "") if isinstance(err, dict) else err).lower()
+    return "fallback" in message or "beta" in message
+
+
+def _request(config, model, max_tokens, temperature, messages, system_prompt, stream):
+    # (url, headers, payload, model name) for Claude or a custom endpoint
+    endpoint = config.get("endpoint")
+    if endpoint:
+        # an OpenAI-compatible server: its own key, if any, never Anthropic's
+        # (a LAN server gets it in clear over http)
+        name = model or config.get("endpoint_model") or "default"
+        if system_prompt:
+            messages = [{"role": "system", "content": system_prompt}] + messages
+        payload = {
+            "model": name,
+            "messages": messages,
+            "max_tokens": int(max_tokens),
+            "temperature": 0.2 if temperature is None else float(temperature),
+        }
+        headers = {"Content-Type": "application/json"}
+        key = config.get("endpoint_key", "")
+        if key:
+            headers["Authorization"] = "Bearer " + key
+    else:
+        # Claude: no temperature (API 2026-10-21 refuses it); thinking is
+        # always on, effort sets how much
+        endpoint = ANTHROPIC_URL
+        name = model or config.get("model") or DEFAULT_MODEL
+        payload = {
+            "model": name,
+            "max_tokens": int(max_tokens),
+            "messages": messages,
+            "output_config": {"effort": config.get("effort") or DEFAULT_EFFORT},
+        }
+        if system_prompt:
+            payload["system"] = system_prompt
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": config.get("key", ""),
+            "anthropic-version": ANTHROPIC_VERSION,
+        }
+        if _FALLBACKS[0]:
+            payload["fallbacks"] = "default"
+            headers["anthropic-beta"] = FALLBACK_BETA
+    if stream:
+        payload["stream"] = True
+    return endpoint, headers, payload, name
+
+
+def ask(prompt, model=None, max_tokens=None, temperature=None, use_memory=None):
     requests = _http_module()
     if requests is None:
         return None
@@ -513,18 +673,11 @@ def ask(prompt, model=None, max_tokens=220, temperature=0.2, use_memory=None):
         return None
 
     config = _load_config()
-    endpoint = config.get("endpoint") or OPENROUTER_URL
-    # Never the OpenRouter key to another server (a LAN one gets it in clear
-    # over http): a custom endpoint sends the key set with it, if any.
-    to_openrouter = _is_openrouter(endpoint)
-    api_key = config.get("api_key" if to_openrouter else "endpoint_key", "")
-    stream = bool(config.get("stream", True))
-    selected_model = model or config.get("model", DEFAULT_MODEL)
-    system_prompt = config.get("system_prompt", DEFAULT_SYSTEM_PROMPT)
-
-    if api_key == "" and to_openrouter:
+    if not config.get("endpoint") and not config.get("key"):
         print("No API key. Use set_api_key(...)")
         return None
+    stream = bool(config.get("stream", True))
+    system_prompt = _clip(config.get("system_prompt", DEFAULT_SYSTEM_PROMPT), MAX_SYSTEM_CHARS)
 
     prompt_text = _clip(str(prompt).strip(), MAX_PROMPT_CHARS)
     if prompt_text == "":
@@ -532,55 +685,54 @@ def ask(prompt, model=None, max_tokens=220, temperature=0.2, use_memory=None):
         return None
 
     use_mem = _MEMORY_ENABLED if use_memory is None else bool(use_memory)
+    if config.get("endpoint"):
+        limit, wait = MAX_TOKENS, AI_TIMEOUT
+    else:
+        limit, wait = EFFORT_LIMITS.get(config.get("effort") or DEFAULT_EFFORT, EFFORT_LIMITS[DEFAULT_EFFORT])
+    if max_tokens is None:
+        max_tokens = limit
 
     messages = []
-    if system_prompt:
-        messages.append({"role": "system", "content": _clip(system_prompt, MAX_SYSTEM_CHARS)})
     if use_mem and _HISTORY:
         for item in _HISTORY:
             messages.append({"role": item["role"], "content": item["content"]})
     messages.append({"role": "user", "content": prompt_text})
 
-    payload = {
-        "model": selected_model,
-        "messages": messages,
-        "max_tokens": int(max_tokens),
-        "temperature": float(temperature),
-    }
-    if stream:
-        payload["stream"] = True
-
-    headers = {
-        "Content-Type": "application/json",
-        "HTTP-Referer": "https://picocalc.local",
-        "X-Title": "PicoCalc",
-    }
-    if api_key:
-        headers["Authorization"] = "Bearer " + api_key
-
+    url, headers, payload, selected_model = _request(
+        config, model, max_tokens, temperature, messages, system_prompt, stream
+    )
     print(_paint(selected_model.split("/")[-1] + " ...", GREY))
     start_ms = _ticks_ms()
+    _STOP[0] = None
 
     response = None
     text = None
     try:
-        # bytes: requests sends len(data) as Content-Length, and MicroPython's
-        # json writes accents as raw UTF-8 (a str counts them as one each)
-        response = _http_request(
-            requests,
-            "POST",
-            endpoint,
-            timeout=AI_TIMEOUT,
-            headers=headers,
-            data=json.dumps(payload).encode(),
-        )
-        status = response.status_code
-        if status != 200:
+        while True:
+            # bytes: requests sends len(data) as Content-Length, and
+            # MicroPython's json writes accents as raw UTF-8 (a str counts
+            # them as one each)
+            response = _http_request(
+                requests,
+                "POST",
+                url,
+                timeout=wait,
+                headers=headers,
+                data=json.dumps(payload).encode(),
+            )
+            status = response.status_code
+            if status == 200:
+                break
+            body = _error_body(response)
+            if status == 400 and "fallbacks" in payload and _about_fallbacks(body):
+                # the beta is gone: once more without it, and from now on
+                _FALLBACKS[0] = False
+                del payload["fallbacks"]
+                del headers["anthropic-beta"]
+                response.close()
+                response = None
+                continue
             print("HTTP:", status)
-            try:
-                body = response.json()
-            except Exception:
-                body = None
             if isinstance(body, dict) and "error" in body:
                 print("Err:", _error_text(body["error"]))
             else:
@@ -588,7 +740,7 @@ def ask(prompt, model=None, max_tokens=220, temperature=0.2, use_memory=None):
             return None
         if stream and _event_stream(response):
             printer = _StreamPrinter()
-            text = _sse_text(response.raw, printer)
+            text = _sse_text(response.raw, printer, max(MAX_STREAM_MS, 2000 * wait))
             printer.close()
         else:
             try:
@@ -613,6 +765,12 @@ def ask(prompt, model=None, max_tokens=220, temperature=0.2, use_memory=None):
             except Exception:
                 pass
 
+    note = _STOP_NOTES.get(_STOP[0])
+    if note:
+        print(_paint(note, GREY))
+    if _STOP[0] == "refusal":
+        return None  # a declined reply is not an answer: not kept, not remembered
+
     if not text:
         print("No text in response")
         return None
@@ -633,7 +791,7 @@ def ask(prompt, model=None, max_tokens=220, temperature=0.2, use_memory=None):
 def chat(with_view=False):
     _screen_header("AI chat")
     print(_paint("Type a question, Enter sends. Empty line or q exits.", GREY))
-    print(_paint("A sent question can't be cancelled.", GREY))
+    print(_paint("q/Esc stops a reply once its words arrive.", GREY))
     print("")
     try:
         while True:
@@ -659,20 +817,21 @@ def chat_view():
 
 
 def ver():
-    print("openrouter_ai:", MODULE_VERSION)
+    print("ai_chat:", MODULE_VERSION)
     return MODULE_VERSION
 
 
 def help():
-    print("-- OpenRouter AI --")
+    print("-- AI chat (Claude) --")
     print("ask(prompt)   Send a question")
     print("chat()        Interactive chat")
     print("chat_view()   Chat + viewer")
     print("view(#)/v(#)  Browse responses")
     print("responses()   List cached")
     print("resp_clear()  Clear cache")
-    print("set_api_key() Set API key")
-    print("set_model()   Change AI model")
+    print("set_api_key() Anthropic key")
+    print("set_model()   Claude model")
+    print("set_effort(e) low ... max")
     print("set_system_prompt() Set prompt")
     print("clear_system_prompt() Reset")
     print("presets()     List presets")
@@ -681,9 +840,9 @@ def help():
     print("mem_status()  Show memory info")
     print("mem_clear()   Clear memory")
     print("show_config() Show settings")
-    print("set_endpoint(url,key) Local AI")
+    print("set_endpoint(url,key,model) Local AI")
     print("set_stream(b) Stream replies")
-    print("tip: import openrouter_ai as ai")
+    print("tip: import ai_chat as ai")
 
 
 def h():
