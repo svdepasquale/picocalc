@@ -2,9 +2,12 @@
 runs a small web server while its screen is up: the PicoCalc shows an
 address and a PIN, and a browser on the same network lists, downloads,
 uploads and deletes files on the card (curl works too, see help()). SD card
-only, never the flash; every request but the page itself needs the PIN; 10
-wrong PINs close it; q or Esc closes it. USB serial manages ~8 KB/s: a song
-took an hour that way."""
+only, never the flash; every request but the page itself needs the PIN. The
+PIN travels in clear (plain HTTP), so it is not enough alone: a computer's
+first request asks on the PicoCalc (y allows that address until the server
+closes), and so does every upload of code (.py, .mpy: Apps and Files run
+it). 10 wrong PINs lock an address out; q or Esc closes the server. USB
+serial manages ~8 KB/s: a song took an hour that way."""
 
 import gc
 import os
@@ -15,6 +18,7 @@ from pico_utils import format_bytes as _format_bytes, key_bar as _key_bar
 from pico_utils import paint as _paint, poll_key as _poll_key, sort_by as _sort_by
 from pico_utils import screen_header as _screen_header, ticks_diff as _ticks_diff
 from pico_utils import ticks_add as _ticks_add, ticks_ms as _ticks_ms, wait_key as _wait_key
+from pico_utils import activity as _activity, read_key as _read_key, screen_on as _screen_on
 from pico_utils import BCYAN, BRED, BYELLOW, GREY
 
 try:
@@ -23,7 +27,7 @@ except ImportError:
     import json
 
 
-MODULE_VERSION = "2026-12-03.1"
+MODULE_VERSION = "2026-12-11.1"
 PORT = 80
 SD_ROOT = "/sd"
 MAX_UPLOAD = 64 * 1024 * 1024
@@ -36,7 +40,12 @@ WAIT = 0.25  # seconds per socket wait: q/Esc and the deadlines are checked betw
 HEAD_MS = 10000  # a request head must arrive whole within this
 IDLE_MS = 10000  # a transfer may stall this long
 ACCEPT_WAIT = 0.25  # seconds per accept(): q/Esc is read in between
-MAX_STRIKES = 10  # wrong PINs before the server closes
+MAX_STRIKES = 10  # wrong PINs before an address is locked out
+MAX_CLIENTS = 32  # addresses remembered: a new one past them is refused
+ASK_MS = 60000  # a question on the PicoCalc waits this long for a key
+MAX_DRAIN = 65536  # a refused body read up to this, so the client sees why
+_ALLOWED = -1  # state["clients"]: allowed on the PicoCalc
+_REFUSED = -2  # refused there, or MAX_STRIKES wrong PINs
 SD_FAST = 8000000  # SPI clock while serving: 214 KB/s measured, 89 KB/s at the default
 SD_DEFAULT = 1320000
 LOG_LINES = 6
@@ -55,8 +64,9 @@ progress{width:100%}input,select,button{font:inherit}</style>
 <script>
 var $=function(i){return document.getElementById(i)};
 function say(t){$('msg').textContent=t}
-function api(m,u,b,cb,pr){var x=new XMLHttpRequest();x.open(m,u);x.setRequestHeader('X-PIN',$('pin').value);
-if(pr)x.upload.onprogress=pr;x.onload=function(){cb(x)};x.onerror=function(){say('network error')};x.send(b)}
+function api(m,u,b,cb,pr){var x=new XMLHttpRequest(),w;function t(){clearTimeout(w);w=setTimeout(function(){say('Waiting... if the PicoCalc asks, y there allows it')},1500)}
+x.open(m,u);x.setRequestHeader('X-PIN',$('pin').value);x.upload.onprogress=function(e){t();if(pr)pr(e)};
+x.onload=function(){clearTimeout(w);cb(x)};x.onerror=function(){clearTimeout(w);say('network error')};t();x.send(b)}
 function q(n){return 'dir='+encodeURIComponent($('dir').value)+(n==null?'':'&name='+encodeURIComponent(n))}
 function ls(){api('GET','/api/ls?'+q(),null,function(x){if(x.status!=200){say(x.responseText);return}
 var d=JSON.parse(x.responseText),s=$('dir'),t=$('t');
@@ -376,8 +386,11 @@ def _listing(root, folder, name):
 
 def handle(conn, state):
     """Answer one request on conn (socket-like: readline(n), readinto(buf),
-    write(data)). state: pin, root, strikes, log (list), buf, stop, abort
-    (a function: True stops a transfer). Returns the status sent."""
+    write(data)). state: pin, root, clients (address -> wrong PINs so far,
+    or _ALLOWED / _REFUSED), peer (this client's address), confirm (asks on
+    the PicoCalc: True for y, False for another key, None for none), log
+    (list), buf, stop, abort (a function: True stops a transfer). Returns the
+    status sent."""
     req = read_head(conn)
     if req is None:
         return _error(conn, 400, "bad request")
@@ -397,14 +410,33 @@ def handle(conn, state):
     if not path.startswith("/api/"):
         return _error(conn, 404, "not found")
     args = parse_query(query)
+    peer = state["peer"]
+    clients = state["clients"]
+    seen = clients.get(peer)
+    if seen == _REFUSED:
+        return _refuse(conn, state, headers, 403, "refused")
+    if seen is None and len(clients) >= MAX_CLIENTS:
+        return _refuse(conn, state, headers, 403, "too many computers")
     pin = headers.get("x-pin")
     if pin is None and method == "GET" and path == "/api/get":
         pin = args.get("pin")  # plain download links
     if not same_pin(pin, state["pin"]):
-        state["strikes"] += 1
-        if state["strikes"] >= MAX_STRIKES:
-            state["stop"] = "{} wrong PINs: closed".format(MAX_STRIKES)
-        return _error(conn, 401, "wrong PIN")
+        if seen != _ALLOWED:  # a typo on an allowed computer is no strike
+            seen = (seen or 0) + 1
+            clients[peer] = seen if seen < MAX_STRIKES else _REFUSED
+            if seen >= MAX_STRIKES:
+                _log(state, "{} wrong PINs: {} locked out".format(MAX_STRIKES, peer))
+        return _refuse(conn, state, headers, 401, "wrong PIN")
+    if seen != _ALLOWED:
+        # the PIN went in clear: whoever saw it still needs a y here
+        answer = state["confirm"]("Allow " + peer + "?")
+        if not answer:
+            if answer is not None:
+                clients[peer] = _REFUSED
+            _log(state, ("refused " if answer is not None else "no answer: ") + peer)
+            return _refuse(conn, state, headers, 403, "not allowed on the PicoCalc")
+        clients[peer] = _ALLOWED
+        _log(state, "allowed " + peer)
     folder = folder_path(state["root"], args.get("dir", ""))
     if folder is None:
         return _error(conn, 404, "no such folder")
@@ -422,6 +454,14 @@ def handle(conn, state):
     if path == "/api/get" and method == "GET":
         return _download(conn, state, target, name)
     if path == "/api/put" and method == "PUT":
+        if is_code(name):
+            # code the toolkit can run: asked each time, the name's end shown
+            where = (args.get("dir", "") + "/" + name).lstrip("/")
+            shown = where if len(where) <= 30 else ".." + where[-28:]
+            answer = state["confirm"]("Save code " + shown + "?")
+            if not answer:
+                _log(state, "not saved: " + shown)
+                return _refuse(conn, state, headers, 403, "not saved: refused on the PicoCalc")
         return _upload(conn, state, headers, target, name)
     if path == "/api/rm" and method == "DELETE":
         if not _is_file(target):
@@ -433,6 +473,34 @@ def handle(conn, state):
         _log(state, "deleted " + name)
         return _send(conn, 200, json.dumps({"deleted": name}))
     return _error(conn, 405, "not allowed")
+
+
+def is_code(name):
+    """True for a name the toolkit can run: .py and .mpy (Apps, Files' r, an
+    app's own imports), whatever the case. FAT drops trailing dots and
+    spaces, so "x.py." is saved as x.py."""
+    low = name.rstrip(". ").lower()
+    return low.endswith(".py") or low.endswith(".mpy")
+
+
+def _refuse(conn, state, headers, status, text):
+    # An error answer after reading the body (up to MAX_DRAIN): with it left
+    # unread the connection is reset, and the browser shows only that.
+    try:
+        left = int(headers.get("content-length", "0"))
+    except ValueError:
+        left = 0
+    if 0 < left <= MAX_DRAIN:
+        view = memoryview(state["buf"])
+        try:
+            while left > 0:
+                n = conn.readinto(view[: min(len(view), left)])
+                if not n:
+                    break
+                left -= n
+        except OSError:
+            pass
+    return _error(conn, status, text)
 
 
 def _download(conn, state, target, name):
@@ -540,13 +608,14 @@ def _draw(url, pin, state):
     print(" PIN   " + _paint("  ".join(pin), BYELLOW))
     print("")
     print(_paint(" SD card only. curl: help() in the REPL.", GREY))
+    print(_paint(" A new computer, or code, asks here: y allows.", GREY))
     print(_paint("─" * DISPLAY_WIDTH, GREY))
     _key_bar((("q", "stop"),))
     _draw_log(state)
 
 
 def _draw_log(state):
-    print("\x1b[11;1H", end="")
+    print("\x1b[12;1H", end="")
     for i in range(LOG_LINES):
         line = state["log"][i] if i < len(state["log"]) else ""
         print("\x1b[K " + _clip(line, DISPLAY_WIDTH - 2))
@@ -567,7 +636,7 @@ def _quit_pressed():
 
 
 def serve(port=PORT, root=SD_ROOT):
-    """The server, until q/Esc (or MAX_STRIKES wrong PINs)."""
+    """The server, until q/Esc."""
     import socket
 
     if not _check_wifi():
@@ -583,8 +652,21 @@ def serve(port=PORT, root=SD_ROOT):
     ip = network.WLAN(network.STA_IF).ifconfig()[0]
     url = "http://{}/".format(ip) if port == 80 else "http://{}:{}/".format(ip, port)
     gc.collect()
-    state = {"pin": new_pin(), "root": root, "strikes": 0, "log": [], "buf": bytearray(CHUNK), "stop": None, "dirty": False}
+    state = {"pin": new_pin(), "root": root, "clients": {}, "peer": "", "log": [], "buf": bytearray(CHUNK), "stop": None, "dirty": False}
     polled = [_ticks_ms()]
+
+    def confirm(question):
+        # y on the PicoCalc: True; another key False (q/Esc also closes the
+        # server); None when none came within ASK_MS
+        _screen_on()
+        _activity()
+        _log(state, question + " y/n")
+        _draw_log(state)
+        key = _read_key(ASK_MS)
+        if key in _QUIT:
+            state["stop"] = ""
+        return None if key is None else key in ("y", "Y")
+
 
     def abort():
         # during a transfer: q/Esc, at most every 250 ms (an I2C read each)
@@ -595,6 +677,7 @@ def serve(port=PORT, root=SD_ROOT):
         return _quit_pressed()
 
     state["abort"] = abort
+    state["confirm"] = confirm
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     _sd(SD_FAST)
     try:
@@ -607,9 +690,10 @@ def serve(port=PORT, root=SD_ROOT):
             if _quit_pressed():
                 break
             try:
-                conn, _ = server.accept()
+                conn, addr = server.accept()
             except OSError:  # the accept wait ran out
                 continue
+            state["peer"] = str(addr[0]) if isinstance(addr, tuple) else str(addr)
             try:
                 handle(_Client(conn, state), state)
             except (OSError, MemoryError) as error:  # one request lost, not the server
@@ -641,6 +725,8 @@ def help():
     print("-- Transfer (SD card over Wi-Fi) --")
     print("serve()  s()   Server until q; shows address, PIN")
     print("In a browser: the address shown, then the PIN.")
+    print("A new computer, or code (.py .mpy), asks")
+    print("on the PicoCalc: y allows it.")
     print("curl -T song.wav -H 'X-PIN: 123456' \\")
     print(" 'http://IP/api/put?dir=music&name=song.wav'")
     print("Also /api/ls?dir=D  /api/get  /api/rm (DELETE)")

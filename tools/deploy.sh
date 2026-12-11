@@ -125,18 +125,11 @@ done
 # during its sleep between frames it can keep the pico-sdk alarm pool's spin
 # lock, and core0 then hangs for good on it. The only core1 reset left: the
 # toolkit itself never stops the refresh (CLAUDE.md, resets hung the device).
-mp exec "
-import picocalc
-from machine import mem32
-ctrl = 0
-for ch in range(16):
-    if mem32[0x50000004 + ch * 64] == 0x40088008:
-        ctrl = 0x5000000C + ch * 64
-n = 0
-while ctrl and not mem32[ctrl] & 0x04000000 and n < 20000:
-    n += 1
-picocalc.display.stopRefresh()
-"
+# When it cannot find that moment, it raises and nothing is sent.
+mp run tools/stop_refresh.py || {
+  echo "panel refresh not stopped: nothing sent (reset the PicoCalc and try again)"
+  exit 1
+}
 # From here a failure (a copy cut short) still resets the device: the
 # refresh is stopped, and the old modules are whole until the renames.
 trap 'mp exec "import machine; machine.reset()" >/dev/null 2>&1 || true; rm -rf "$build"' EXIT

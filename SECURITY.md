@@ -25,7 +25,7 @@ In scope:
 - Credential handling in `wifi_manager.py`, `ai_chat.py` and `rss_news.py` (the Miniflux key)
 - JSON config files created on the Pico flash (`/wifi_credentials.json`, `/ai_config.json`, `/miniflux_config.json`, etc.)
 - Input validation in any module that performs HTTP requests or parses external data (`rss_news.py`, `weather.py`, `ai_chat.py`)
-- The network listener `transfer.py` (the PIN, the paths it accepts, the upload limits)
+- The network listener `transfer.py` (the PIN, the approval of a new computer and of code uploads on the device, the paths it accepts, the upload limits)
 - The TLS client `pico_net.py` (certificate checks, redirects, how keys are carried)
 - Memory safety / crash-inducing inputs exploitable remotely (e.g. crafted RSS feeds or AI responses)
 

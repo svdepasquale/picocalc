@@ -93,6 +93,123 @@ def test_synth_ctrl_c_stops_the_tune():
         del synth.print
 
 
+class _RecI2S:
+    # machine.I2S stand-in that records the pins it was given
+    TX = MONO = 0
+    made = []
+
+    def __init__(self, bus, **settings):
+        _RecI2S.made.append(settings)
+
+    def deinit(self):
+        pass
+
+
+class _I2SMachine:
+    I2S = _RecI2S
+
+
+_I2SMachine.Pin = lambda n: n
+
+
+def test_synth_i2s_pins():
+    out = []
+    saved = (sys.modules.get("machine"), synth._i2s_pins)
+    sys.modules["machine"] = _I2SMachine
+    synth.print = lambda *args, **kw: out.append(" ".join(str(a) for a in args))
+    try:
+        synth._i2s_pins = None
+        check("no pins at first", (synth._init_audio(), out[-1]), (None, "No I2S pins: set_i2s(sck, sd)"))
+        check("the SD card's clock refused", (synth.set_i2s(16, 28), out[-1]), (None, "GP16: not free on the PicoCalc."))
+        check("WS on the radio refused", (synth.set_i2s(28, 8), out[-1]), (None, "GP29: not free on the PicoCalc."))
+        check("SD on WS refused", (synth.set_i2s(8, 9), out[-1]), (None, "SD differs from SCK and WS."))
+        check("free pins", (synth.set_i2s(8, 28), out[-1]), ((8, 28), "I2S: SCK 8 WS 9 SD 28"))
+        del _RecI2S.made[:]
+        synth._init_audio()
+        made = _RecI2S.made[-1]
+        check("the DAC on them", (made["sck"], made["ws"], made["sd"]), (8, 9, 28))
+        check("not a number", (synth.set_i2s("x", 1), synth._i2s_pins), ((8, 28), (8, 28)))
+        check("mode line", (synth.use_pwm(False), out[-1]), (False, "Audio out: I2S SCK 8 SD 28"))
+    finally:
+        synth._deinit_audio()
+        if saved[0] is None:
+            sys.modules.pop("machine", None)
+        else:
+            sys.modules["machine"] = saved[0]
+        synth._i2s_pins = saved[1]
+        synth._use_pwm = True
+        del synth.print
+
+
+# ── tools/stop_refresh.py ───────────────────────
+
+
+class _DmaMem32:
+    # machine.mem32 over the DMA registers: channel ch writes the panel's SPI1
+    # data register (None: no channel does), and its CTRL_TRIG reads busy
+    # from the busy_at-th read on (None: never)
+    def __init__(self, ch, busy_at):
+        self.ch = ch
+        self.busy_at = busy_at
+        self.reads = 0
+
+    def __getitem__(self, addr):
+        if self.ch is not None and addr == 0x50000004 + self.ch * 64:
+            return 0x40088008
+        if self.ch is not None and addr == 0x5000000C + self.ch * 64:
+            self.reads += 1
+            return 0x04000000 if self.busy_at is not None and self.reads >= self.busy_at else 0
+        return 0
+
+
+class _Panel:
+    stops = 0
+
+    def stopRefresh(self):
+        _Panel.stops += 1
+
+
+class _PanelDriver:
+    display = _Panel()
+
+
+class _MemMachine:
+    mem32 = None
+
+
+def test_stop_refresh_only_mid_frame():
+    try:
+        with open(HERE + "/../tools/stop_refresh.py") as f:
+            source = f.read()
+    except OSError:  # on the device it ran in front of this file
+        return
+    saved = (sys.modules.get("machine"), sys.modules.get("picocalc"))
+    sys.modules["machine"] = _MemMachine
+
+    def stop(ch, busy_at):
+        _MemMachine.mem32 = _DmaMem32(ch, busy_at)
+        _Panel.stops = 0
+        try:
+            exec(source, {})
+        except RuntimeError as error:
+            return (str(error).split(":")[0], _Panel.stops)
+        return ("stopped", _Panel.stops)
+
+    try:
+        sys.modules["picocalc"] = _PanelDriver
+        check("mid-frame", stop(5, 3), ("stopped", 1))
+        check("no channel feeds the panel", stop(None, None), ("no DMA channel feeds the panel", 0))
+        check("never busy", stop(5, None), ("the panel's DMA never got busy (stopped already?)", 0))
+        del sys.modules["picocalc"]
+        check("not a PicoCalc", stop(None, None), ("stopped", 0))
+    finally:
+        for name, module in (("machine", saved[0]), ("picocalc", saved[1])):
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+
+
 class _PlayingMusic:
     # the music module while a track plays in the background
     def playing(self):

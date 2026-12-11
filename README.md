@@ -28,9 +28,10 @@ For a Pico 2W in the PicoCalc, with ClockworkPi's MicroPython firmware.
 1. Flash `picocalc-micropython-pico2w-*.uf2` from the
    [latest release](../../releases/latest): hold BOOTSEL while plugging in
    the USB cable (or `machine.bootloader()` at the REPL), then copy the file
-   to the RP2350 drive. It is ClockworkPi's official firmware with the
-   flash-write hang fixed (see "Firmware" below); the files on the Pico stay,
-   and the official UF2 goes back on the same way. You can skip this step,
+   to the RP2350 drive. It is ClockworkPi's official firmware, built on
+   MicroPython v1.29.0 with the flash-write hang fixed (see "Firmware"
+   below); the files on the Pico stay, and the official UF2 goes back on the
+   same way. You can skip this step,
    but on the official firmware a flash write can hang the PicoCalc, copying
    the toolkit included.
 2. Unzip `picocalc-toolkit-*.zip` from the same release and copy the files
@@ -73,10 +74,10 @@ From the sources instead: "First-time setup" below, or `tools/deploy.sh`.
 Firmware: the toolkit runs on ClockworkPi's MicroPython for the PicoCalc. On
 that firmware a write to the Pico's flash (saving notes or settings) can hang
 the device, because the screen refresh runs from the same flash. `tools/build_firmware.sh`
-rebuilds the same firmware with that fixed (see CLAUDE.md, Build and deploy):
-flash it with `machine.bootloader()` and a copy of the UF2 to the RP2350 drive;
-the files on the device stay. Each release carries the UF2 built this way and
-tested on a PicoCalc.
+builds the same firmware on MicroPython v1.29.0 (newer TLS) with that fixed
+(see CLAUDE.md, Build and deploy): flash it with `machine.bootloader()` and a
+copy of the UF2 to the RP2350 drive; the files on the device stay. Each
+release carries the UF2 built this way and tested on a PicoCalc.
 
 Deploy with `tools/deploy.sh` (needs `mpremote` and `mpy-cross`: `brew install
 micropython`): it compiles the modules to `.mpy` for the firmware's bytecode
@@ -368,6 +369,11 @@ paragraph each), News opens on them:
 - `n.digests()` → the newest 9 (`"digests": n` in `/miniflux_config.json`,
   1-20): ↑/↓ choose, Enter reads one, `d` marks it read on the server, `r`
   reloads, `f` goes on to the feeds and the unread list
+- `n.mf_topics('News', 'Tech')` → only the digests of these topics (a
+  digest's title starts with its topic, as in `Tech · 11 dicembre`), the
+  newest of each; the list is read only until each is found, so the other
+  digests are never downloaded. `n.mf_topics('')` lists every digest again,
+  `n.mf_topics()` shows the setting
 - a digest reads as the summarizer wrote it, sections and headlines in
   colour, sources and times in grey; images, links and emoji are left out
 - Miniflux's entry list always carries each entry's whole text (about
@@ -375,8 +381,10 @@ paragraph each), News opens on them:
   when the texts don't all fit in memory only the titles are kept and each
   digest is fetched alone when opened. Measured on the PicoCalc: with every
   text kept the list came up in 16-24 s and a digest then opens at once;
-  with titles only the list took 7 s and each digest 5.5 s more. Below
-  200 KB of free memory News first unloads the apps that sit idle
+  with titles only the list took 7 s and each digest 5.5 s more. With
+  `n.mf_topics('News', 'Tech')` the two came up in 6.6 s, both texts kept,
+  and opened in 0.4 s. Below 200 KB of free memory News first unloads the
+  apps that sit idle
 
 ## System status
 - `import sys_status as s`
@@ -578,7 +586,8 @@ Commands:
    after which a plain copy is safe. On the official firmware a flash write can
    hang the PicoCalc, so a copy by hand first stops the panel refresh, then
    copies, then resets: `mpremote resume run tools/stop_refresh.py` (it waits
-   for the refresh to be mid-frame), `mpremote resume cp *.py :`, and
+   for the refresh to be mid-frame; when it cannot, it says so and stops
+   nothing: copy nothing then), `mpremote resume cp *.py :`, and
    `mpremote resume exec "import machine; machine.reset()"`. Keep the PicoCalc
    switched on: on USB power alone its keyboard controller is off and answers
    I2C errors.
@@ -592,7 +601,7 @@ Software tone/note synthesizer. Supports PWM output (built-in PicoCalc speakers)
 
 Audio output modes:
 - **PWM mode** (default): drives the PicoCalc speakers on GP26 (L) and GP27 (R); produces square waves
-- **I2S mode**: uses SCK=GP16, WS=GP17, SD=GP28 (external DAC); produces sine/square/saw/triangle waveforms; enable with `sy.use_pwm(False)`. On the PicoCalc GP16/GP17 are the SD card pins, so I2S breaks `/sd` until reset.
+- **I2S mode**: an external DAC on the pins given to `sy.set_i2s(sck, sd)` (WS is always SCK + 1); produces sine/square/saw/triangle waveforms; enable with `sy.use_pwm(False)`. No pins are set until then, and the ones the PicoCalc uses (PSRAM, keyboard, display, SD card, radio, speakers) are refused: the old fixed GP16/GP17 were the SD card's, and `/sd` stopped until a reset.
 
 Quick start (PicoCalc built-in speakers):
 1. `import synthesizer as sy`
@@ -600,10 +609,11 @@ Quick start (PicoCalc built-in speakers):
 3. `sy.piano()` → interactive keyboard mode
 
 Quick start (external I2S DAC):
-1. Connect DAC: SCK→GP16, WS→GP17, SD→GP28
+1. Connect the DAC to free GPIOs, for example SCK→GP8, WS→GP9, SD→GP28
 2. `import synthesizer as sy`
-3. `sy.use_pwm(False)` → switch to I2S output
-4. `sy.piano()` → interactive keyboard mode
+3. `sy.set_i2s(8, 28)` → SCK GP8, WS GP9, SD GP28
+4. `sy.use_pwm(False)` → switch to I2S output
+5. `sy.piano()` → interactive keyboard mode
 
 Commands:
 - `import synthesizer as sy`
@@ -623,7 +633,7 @@ Commands:
 - `sy.use_pwm(True)` → use PWM output (built-in speakers, default)
 - `sy.use_pwm(False)` → use I2S output (external DAC)
 - `sy.set_pwm_pin(26, 27)` → change PWM output pin(s)
-- `sy.set_pin(28)` → change I2S SD pin
+- `sy.set_i2s(8, 28)` → I2S pins: SCK (WS = SCK + 1) and SD
 - `sy.close()` → release audio hardware
 - `sy.ver()` / `sy.help()` / `sy.h()`
 
@@ -726,7 +736,10 @@ today, `q` back. `cal.easter(2027)`, `cal.holidays(2027)` and
 screen is up the PicoCalc serves the SD card on the local network: open
 the address it shows (`http://<its IP>/`) in a browser on the same Wi-Fi,
 type the PIN shown on the PicoCalc, pick a folder, then download, upload
-(several files, with a progress bar) or delete. `q` closes it, also in
+(several files, with a progress bar) or delete. The first time a computer
+asks, the PicoCalc asks you: `y` allows that computer until the server
+closes, another key refuses it. Every upload of code (`.py`, `.mpy`: the
+files Apps and Files can run) asks again, with its name. `q` closes it, also in
 the middle of a transfer. Measured:
 ~270 KB/s up and ~200 KB/s down (USB serial manages ~8 KB/s), so a
 26 MB WAV goes over in about a minute and a half.
@@ -741,9 +754,12 @@ curl -X DELETE -H "X-PIN: 123456" "http://192.168.1.50/api/rm?dir=music&name=son
 
 It is the only thing in the toolkit that listens on the network, so it is
 kept small: it runs only while its screen is open; a new 6-digit PIN each
-time, needed by every request but the page itself, and 10 wrong ones
-close it; the SD card only (the card's root and the folders directly in
-it), plain file names; uploads up to 64 MB land in a `.part` file that is
+time, needed by every request but the page itself, and 10 wrong ones lock
+that computer out (the others go on). The PIN travels in clear (plain
+HTTP: whoever can read the network's traffic sees it), so it is not
+enough alone: what it unlocks for a new computer, and any code upload,
+waits for a `y` on the PicoCalc. The SD card only (the card's root and the
+folders directly in it), plain file names; uploads up to 64 MB land in a `.part` file that is
 renamed only once complete and removed if anything goes wrong; a client
 has 10 seconds for a request and may not stall a transfer for longer.
 
