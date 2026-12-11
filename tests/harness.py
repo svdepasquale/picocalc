@@ -5,7 +5,7 @@
 #   test_news.py    rss_news (its feeds), notes
 #   test_miniflux.py  rss_news' Miniflux side: unread entries, digests
 #   test_tools.py   files, apps, scientific_calc
-#   test_hw.py      synthesizer, clock_ntp, sys_status
+#   test_hw.py      synthesizer, clock_ntp, sys_status, tools/stop_refresh.py
 #   test_games.py   the games list and scores, the key pad, Snake, Tetris, Space Raid
 #   test_os.py      pico_utils' OS layer: settings, power, idle
 #   test_music.py   music: WAV, conversion, playback on a DMA model, background
