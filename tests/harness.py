@@ -2,7 +2,8 @@
 #   test_core.py    pico_utils, gfx and its console, menu, go, main, default_style
 #   test_net.py     wifi_manager, weather, pico_utils' network helpers
 #   test_ai.py      ai_chat (Claude and OpenAI-compatible servers)
-#   test_news.py    rss_news, Miniflux, notes
+#   test_news.py    rss_news (its feeds), notes
+#   test_miniflux.py  rss_news' Miniflux side: unread entries, digests
 #   test_tools.py   files, apps, scientific_calc
 #   test_hw.py      synthesizer, clock_ntp, sys_status
 #   test_games.py   the games list and scores, the key pad, Snake, Tetris, Space Raid

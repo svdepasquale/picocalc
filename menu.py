@@ -112,6 +112,14 @@ def _ai():
 
 def _news():
     n = _load("rss_news")
+    if n.has_digests():
+        # the day's Miniflux digests first; f (or a failed fetch) leads to
+        # the feeds and the plain unread list below
+        key = n.digests()
+        if key is None:
+            _wait_key()
+        elif key != "f":
+            return
     while True:
         key = _choose(
             "News",
@@ -400,7 +408,7 @@ _ABOUT = {
         (("Enter", "send"), ("empty line", "back")),
     ),
     "3": (
-        "Headlines from your RSS feeds and unread entries from Miniflux, one story per screen.",
+        "Headlines from your RSS feeds and Miniflux. With a digest category set, it opens on the day's digests.",
         (("f", "feeds"), ("m", "Miniflux"), ("v", "last list"), ("d", "mark read")),
     ),
     "4": (

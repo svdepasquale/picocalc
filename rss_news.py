@@ -10,6 +10,7 @@ from pico_utils import net_error as _net_error
 from pico_utils import ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
 from pico_utils import poll_key as _poll_key
 from pico_utils import screen_header as _screen_header
+from pico_utils import pick as _pick, wait_key as _wait_key
 from pico_utils import DISPLAY_WIDTH
 from pico_utils import paint as _paint, BCYAN, BWHITE, GREY
 
@@ -32,7 +33,7 @@ MAX_SUMMARY_CHARS = 480
 DEFAULT_PREVIEW_CHARS = 110
 DEFAULT_ITEMS_PER_FEED = 2
 MAX_FEEDS = 12
-MODULE_VERSION = "2026-12-04.1"
+MODULE_VERSION = "2026-12-11.1"
 
 DEFAULT_FEEDS = [
     {"name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
@@ -829,27 +830,34 @@ def view(index=1):
 
 
 # ── Miniflux ────────────────────────────────────
-# Unread entries from a Miniflux server, shown in the same viewer.
+# Unread entries from a Miniflux server, shown in the same viewer, and the
+# day's digests from one of its categories (below).
 
 
-def mf_setup(url, token):
-    """mf_setup('https://feed.example.com', 'API-KEY'): use a dedicated key."""
+def mf_setup(url, token, digest=None):
+    """mf_setup('https://feed.example.com', 'API-KEY'): use a dedicated key.
+    digest: the title of a category of daily digests (one entry per topic,
+    e.g. 'Digests'): News then opens on them."""
     base = _normalize_url(url).rstrip("/")
     key = str(token).strip()
     if base == "" or key == "":
         print("Need http(s) URL and API key.")
         return False
-    if not save_json(MF_CONFIG_FILE, {"url": base, "token": key}):
+    config = {"url": base, "token": key}
+    if digest:
+        config["digest"] = str(digest).strip()
+    if not save_json(MF_CONFIG_FILE, config):
         return False
     print("Miniflux:", _clip(base, 40))
     return True
 
 
-def _mf_config():
+def _mf_config(quiet=False):
     data = load_json(MF_CONFIG_FILE)
     if isinstance(data, dict) and data.get("url") and data.get("token"):
         return data
-    print("No Miniflux. Use mf_setup(url, key)")
+    if not quiet:
+        print("No Miniflux. Use mf_setup(url, key)")
     return None
 
 
@@ -874,10 +882,11 @@ def _mf_items(data):
             content = ""
         items.append(
             {
-                "title": _clean_text(entry.get("title", ""), MAX_TITLE_CHARS, html=False),
+                # "or": a null title or URL is JSON's null, not a missing key
+                "title": _clean_text(entry.get("title") or "", MAX_TITLE_CHARS, html=False),
                 "summary": _clean_text(content, MAX_SUMMARY_CHARS),
-                "link": _clean_text(str(entry.get("url", "")), 220, html=False),
-                "date": _clean(str(entry.get("published_at", "")))[:16].replace("T", " "),
+                "link": _clean_text(str(entry.get("url") or ""), 220, html=False),
+                "date": _clean(str(entry.get("published_at") or ""))[:16].replace("T", " "),
                 "source": _clean_text(source or "Miniflux", 28),
                 "mf_id": entry.get("id"),
             }
@@ -885,27 +894,28 @@ def _mf_items(data):
     return items
 
 
-def _mf_fetch(config, requests, limit, cap=MF_MAX_BYTES):
-    # (status, parsed JSON); data None when the body exceeded `cap`
-    url = "{}/v1/entries?status=unread&order=published_at&direction=desc&limit={}".format(
-        config["url"], limit
-    )
+def _close(response):
+    if response is not None:
+        try:
+            response.close()
+        except Exception:
+            pass
+
+
+def _mf_get(config, requests, path, cap=MF_MAX_BYTES):
+    # (status, parsed JSON) of a GET; data None when the body exceeded `cap`
     response = None
     buf = _buffer(cap)  # a MemoryError here comes before any request
     try:
         response = _http_request(
-            requests, "GET", url, headers={"X-Auth-Token": config["token"]}
+            requests, "GET", config["url"] + path, headers={"X-Auth-Token": config["token"]}
         )
         status = response.status_code
         if status != 200:
             return status, None
         buf, got = _read_capped(response, buf)
     finally:
-        if response is not None:
-            try:
-                response.close()
-            except Exception:
-                pass
+        _close(response)
     if got >= cap:
         return status, None
     view = memoryview(buf)[:got]
@@ -916,6 +926,12 @@ def _mf_fetch(config, requests, limit, cap=MF_MAX_BYTES):
     del view, buf
     gc.collect()
     return status, data
+
+
+def _mf_fetch(config, requests, limit, cap=MF_MAX_BYTES):
+    return _mf_get(
+        config, requests, "/v1/entries?status=unread&order=published_at&direction=desc&limit={}".format(limit), cap
+    )
 
 
 def mf(limit=MF_LIMIT):
@@ -987,14 +1003,9 @@ def mf(limit=MF_LIMIT):
     return len(items)
 
 
-def mf_done():
-    """Mark the entries fetched by mf() as read on the server."""
-    ids = [item["mf_id"] for item in _LAST_ITEMS if item.get("mf_id")]
-    if not ids:
-        print("No Miniflux entries loaded.")
-        return False
-    config = _mf_config()
-    if config is None or not check_wifi():
+def _mf_mark(config, ids):
+    # PUT the entries `ids` as read: True when the server took it
+    if not check_wifi():
         return False
     requests = _http_module()
     if requests is None:
@@ -1013,18 +1024,489 @@ def mf_done():
         print("Err:", _net_error(error))
         return False
     finally:
-        if response is not None:
-            try:
-                response.close()
-            except Exception:
-                pass
+        _close(response)
     if status not in (200, 204):
         print("HTTP:", status)
+        return False
+    return True
+
+
+def mf_done():
+    """Mark the entries fetched by mf() as read on the server."""
+    ids = [item["mf_id"] for item in _LAST_ITEMS if item.get("mf_id")]
+    if not ids:
+        print("No Miniflux entries loaded.")
+        return False
+    config = _mf_config()
+    if config is None or not _mf_mark(config, ids):
         return False
     for item in _LAST_ITEMS:
         item.pop("mf_id", None)
     print("Marked read:", len(ids))
     return True
+
+
+# ── Miniflux: digests ───────────────────────────
+# A category of daily digests (one entry per topic, e.g. "News · 11
+# dicembre"), named by mf_setup's digest: News opens them first. One request
+# lists them, cut into entries as the JSON arrives (_mf_split): nine digests
+# were ~97 KB of JSON and ~130 KB parsed whole, one entry ~14 KB (measured
+# 2026-12-11). Each digest's text is kept as short blocks (_digest_text)
+# while they fit; else only the titles, and a text is fetched when opened.
+
+MF_DIGESTS = 9  # listed, newest first (mf_setup's config: "digests")
+MF_ENTRY_BYTES = 24576  # one entry's JSON at most: a bigger one is left out
+MF_READ_BYTES = 1024  # a socket read
+MF_CATEGORY_BYTES = 16384  # the category list
+MF_DIGEST_CHARS = 12000  # of one digest's text
+_DIGESTS = []
+_BACK = ("q", "Q", "esc", "eof", "left")
+_DIGEST_KEYS = (
+    (("↑↓", "choose"), ("Enter", "read"), ("d", "mark read")),
+    (("f", "feeds"), ("r", "reload"), ("q", "back")),
+)
+
+
+def has_digests():
+    """True when mf_setup named a digest category."""
+    config = _mf_config(quiet=True)
+    return bool(config and config.get("digest"))
+
+
+def _mf_split(raw, buf, on_entry):
+    # Calls on_entry(memoryview) with each object of the body's "entries"
+    # array as soon as it is whole, so the list never sits in memory at once.
+    # Strings are skipped with find() (a quote after an odd run of
+    # backslashes is escaped); only the bytes between them are looked at one
+    # by one. An entry that outgrows buf is left out. Returns the count.
+    view = memoryview(buf)
+    size = len(buf)
+    length = i = 0  # bytes in buf; the next one to look at
+    depth = 0
+    in_str = False
+    carry = 0  # backslashes that ended the buffer last dropped, in a string
+    start = -1  # the open entry's first byte, -1 when none is kept
+    count = 0
+    while True:
+        if start < 0 or length == size:
+            if start > 0:  # keep the open entry, drop what came before it
+                keep = length - start
+                buf[:keep] = view[start:length]
+                length = i = keep
+                start = 0
+            else:  # nothing open, or an entry as big as buf: drop it all
+                if in_str:
+                    k = length
+                    while k > 0 and buf[k - 1] == 92:
+                        k -= 1
+                    carry = length - k + (carry if k == 0 else 0)
+                start = -1
+                length = i = 0
+        n = raw.readinto(view[length : min(size, length + MF_READ_BYTES)])
+        if not n:
+            return count
+        length += n
+        while i < length:
+            if in_str:
+                j = buf.find(b'"', i, length)
+                if j < 0:
+                    i = length
+                    break
+                k = j
+                while k > 0 and buf[k - 1] == 92:
+                    k -= 1
+                run = j - k + (carry if k == 0 else 0)
+                carry = 0
+                i = j + 1
+                if not run & 1:
+                    in_str = False
+                continue
+            c = buf[i]
+            if c == 34:  # "
+                in_str = True
+            elif c == 123 or c == 91:  # { [
+                depth += 1
+                if depth == 3 and c == 123:
+                    start = i
+            elif c == 125 or c == 93:  # } ]
+                depth -= 1
+                if depth == 2 and c == 125 and start >= 0:
+                    count += 1
+                    on_entry(view[start : i + 1])
+                    start = -1
+            i += 1
+
+
+# Pictographs (emoji, flags) and what joins them: the font has none, and
+# each drew as "?" ("? Europa"). (first, last) code points.
+_SYMBOLS = ((0x200D, 0x200D), (0x2600, 0x27BF), (0x2B00, 0x2BFF), (0xFE00, 0xFE0F), (0x1F000, 0x10FFFF))
+# block tags: the kind of block they open (o overview, s section, h
+# headline, p paragraph; "" a break)
+_BLOCK_TAGS = {
+    "blockquote": "o",
+    "h1": "s",
+    "h2": "s",
+    "h3": "h",
+    "h4": "h",
+    "p": "p",
+    "li": "p",
+    "div": "p",
+    "br": "",
+    "hr": "",
+    "ul": "",
+    "ol": "",
+    "tr": "",
+}
+_HIDDEN_TAGS = ("figure", "script", "style")
+
+
+def _no_symbols(text):
+    if len(text) == len(text.encode()):
+        return text
+    for ch in set(text):
+        code = ord(ch)
+        for low, high in _SYMBOLS:
+            if low <= code <= high:
+                text = text.replace(ch, "")
+                break
+    return text
+
+
+def _digest_text(parts):
+    # A digest's HTML, split on "<" (as _strip_tags does), as a list of
+    # short text blocks, each opened by its kind: o overview (the
+    # blockquote), s section (h2), h headline (h3), m small print (source
+    # and date), p paragraph. Images, figures and the links' addresses are
+    # left out. Each piece is let go once read, and the blocks stay a list
+    # (no join): no second copy of the digest at any point.
+    out = []
+    words = [parts[0]]
+    kind = "p"
+    quote = False
+    hidden = 0
+    size = 0
+    for index in range(1, len(parts)):
+        part = parts[index]
+        parts[index] = None
+        gt = part.find(">")
+        if gt < 0:
+            if not hidden:
+                words.append("<" + part)  # a bare "<" is text
+            continue
+        tag = part[:gt].split(None, 1)
+        name = tag[0].lower().rstrip("/") if tag else ""
+        closing = name[:1] == "/"
+        if closing:
+            name = name[1:]
+        if name in _HIDDEN_TAGS:
+            hidden = max(0, hidden - 1) if closing else hidden + 1
+        elif name in _BLOCK_TAGS:
+            if words:
+                size += _digest_block(out, kind, words)
+                words = []
+                if size > MF_DIGEST_CHARS:
+                    return out
+            if name == "blockquote":
+                quote = not closing
+            block = _BLOCK_TAGS[name]
+            if closing or not block or block == "o":
+                kind = "o" if quote else "p"
+            else:
+                kind = "o" if quote and block == "p" else block
+            if name == "li" and not closing:
+                words.append("- ")
+        elif name == "small" and not closing and not "".join(words).strip():
+            kind = "m"
+        if not hidden:
+            words.append(part[gt + 1 :])
+    if words:
+        _digest_block(out, kind, words)
+    return out
+
+
+def _digest_block(out, kind, words):
+    # _clean_text's work, but whitespace runs are squeezed without split():
+    # a str per word took ~85 KB of heap for one digest (measured on the
+    # unix port, 64-bit). Returns the length added.
+    text = "".join(words)
+    if "&" in text:
+        text = _decode_entities(text)
+    text = _no_symbols(_clean(text).replace("…", "...").replace("€", "EUR"))
+    for ch in "\n\t":
+        if ch in text:
+            text = text.replace(ch, " ")
+    while "  " in text:
+        text = text.replace("  ", " ")
+    text = text.strip()
+    if not text:
+        return 0
+    out.append(kind + text)
+    return len(text)
+
+
+def _digest_lines(blocks):
+    # The screen lines of a digest: wrapped first, painted after
+    lines = []
+    last = ""
+    for block in blocks:
+        kind = block[:1]
+        wrapped = _wrap_text(block[1:])
+        if kind in ("s", "h") and lines:
+            lines.append("")
+        elif kind == "m" and last not in ("h", "s"):
+            lines.append("")
+        if kind == "s":
+            wrapped = [_paint(line, BCYAN) for line in wrapped]
+        elif kind == "h":
+            wrapped = [_paint(line, BWHITE) for line in wrapped]
+        elif kind == "m":
+            wrapped = [_paint(line, GREY) for line in wrapped]
+        lines.extend(wrapped)
+        last = kind
+    return lines
+
+
+def _digest_item(view, with_text=True):
+    # A digest from one entry's JSON: id, title, unread and its text blocks
+    # (None when left for later: _digest_fetch gets it alone)
+    try:
+        try:
+            entry = json.loads(view)
+        except TypeError:  # CPython wants bytes
+            entry = json.loads(bytes(view))
+    except ValueError:
+        return None
+    if not isinstance(entry, dict) or not isinstance(entry.get("id"), int):
+        return None
+    content = entry.get("content")
+    item = {
+        "id": entry["id"],
+        "title": _clean_text(entry.get("title") or "(no title)", MAX_TITLE_CHARS, html=False),
+        "unread": entry.get("status") == "unread",
+        "blocks": None,
+    }
+    del entry  # the rest of it (the feed's settings) before the text is made
+    if with_text:
+        parts = content.split("<") if isinstance(content, str) else [""]
+        del content
+        item["blocks"] = _digest_text(parts)
+    return item
+
+
+def _mf_category(config, requests, fresh=False):
+    # The digest category's id, kept in the config after the first lookup.
+    cat = config.get("digest_id")
+    if isinstance(cat, int) and not fresh:
+        return cat
+    status, data = _mf_get(config, requests, "/v1/categories", MF_CATEGORY_BYTES)
+    if status == 401:
+        print("Miniflux: bad API key (not retrying).")
+        return None
+    if status != 200 or not isinstance(data, list):
+        print("HTTP:", status)
+        return None
+    name = str(config["digest"]).lower()
+    for item in data:
+        if isinstance(item, dict) and str(item.get("title", "")).lower() == name:
+            cat = item.get("id")
+            if isinstance(cat, int):
+                config["digest_id"] = cat
+                save_json(MF_CONFIG_FILE, config)
+                return cat
+    print("No category:", _clip(_clean(config["digest"]), 30))
+    return None
+
+
+def _mf_digests(config, requests, cat):
+    # (status, digests) of the category's newest entries
+    try:
+        limit = max(1, min(20, int(config.get("digests", MF_DIGESTS))))
+    except (TypeError, ValueError):
+        limit = MF_DIGESTS
+    path = "/v1/entries?category_id={}&order=published_at&direction=desc&limit={}".format(cat, limit)
+    items = []
+    lean = [False]
+    buf = _buffer(MF_ENTRY_BYTES)  # a MemoryError here comes before any request
+    response = None
+
+    def keep(view):
+        # garbage out first: the entry's strings then grow in place, where
+        # on a heap left with holes a 10 KB one failed with 247 KB free
+        # (unix port, 2026-12-11). Nine calls in a load of seconds.
+        gc.collect()
+        if not lean[0]:
+            try:
+                item = _digest_item(view)
+            except MemoryError:
+                # no room for every text: titles only from here, and each
+                # text is fetched alone when it is opened
+                lean[0] = True
+                for kept in items:
+                    kept["blocks"] = None
+                gc.collect()
+            else:
+                if item is not None:
+                    items.append(item)
+                return
+        item = _digest_item(view, False)
+        if item is not None:
+            items.append(item)
+
+    try:
+        response = _http_request(
+            requests, "GET", config["url"] + path, headers={"X-Auth-Token": config["token"]}
+        )
+        status = response.status_code
+        if status == 200:
+            _mf_split(response.raw, buf, keep)
+    finally:
+        _close(response)
+    del buf
+    gc.collect()
+    return status, items
+
+
+def _load_digests():
+    # Fetches the digests into _DIGESTS: False (said why) when it could not.
+    global _DIGESTS
+    config = _mf_config()
+    if config is None or not check_wifi():
+        return False
+    if not config.get("digest"):
+        print("No digest category: mf_setup(url, key, category)")
+        return False
+    requests = _http_module()
+    if requests is None:
+        return False
+    print("Miniflux> digests")
+    _DIGESTS = []
+    try:
+        fresh = False
+        while True:
+            cat = _mf_category(config, requests, fresh)
+            if cat is None:
+                return False
+            status, items = _mf_digests(config, requests, cat)
+            if status == 401:
+                print("Miniflux: bad API key (not retrying).")
+                return False
+            if status != 200:
+                print("HTTP:", status)
+                return False
+            if items or fresh or not config.get("digest_id"):
+                break
+            fresh = True  # none under the kept id: the category may be new
+    except MemoryError:
+        print("Out of memory.")
+        return False
+    except Exception as error:
+        print("Fetch err:", _net_error(error))
+        return False
+    if not items:
+        print("No digests yet.")
+        return False
+    _DIGESTS = items
+    return True
+
+
+def _digest_fetch(item):
+    # One digest's text blocks, fetched alone: when the list's did not fit.
+    # None (said why) when it could not; a MemoryError is the caller's.
+    config = _mf_config()
+    if config is None or not check_wifi():
+        return None
+    requests = _http_module()
+    if requests is None:
+        return None
+    print("Miniflux> digest")
+    gc.collect()
+    try:
+        status, data = _mf_get(config, requests, "/v1/entries/{}".format(item["id"]), MF_ENTRY_BYTES)
+    except MemoryError:
+        raise
+    except Exception as error:
+        print("Fetch err:", _net_error(error))
+        return None
+    if status == 200 and data is None:
+        print("Entry too large.")
+        return None
+    if status != 200 or not isinstance(data, dict):
+        print("HTTP:", status)
+        return None
+    content = data.get("content")
+    del data
+    parts = content.split("<") if isinstance(content, str) else [""]
+    del content
+    return _digest_text(parts)
+
+
+def _digest_read(item):
+    lines = None
+    for retry in (False, True):
+        try:
+            blocks = item["blocks"]
+            if blocks is None:
+                blocks = _digest_fetch(item)
+                if blocks is None:
+                    _wait_key()
+                    return
+            lines = _digest_lines(blocks)
+            break
+        except MemoryError:
+            blocks = None
+            if retry:
+                print("Out of memory.")
+                _wait_key()
+                return
+            # the other digests' texts make room: each is fetched when opened
+            for other in _DIGESTS:
+                if other is not item:
+                    other["blocks"] = None
+            gc.collect()
+    del blocks
+    _screen_header(_clip(item["title"], DISPLAY_WIDTH - 2))
+    _paged_lines(lines)
+    _wait_key()
+
+
+def _digest_done(item):
+    config = _mf_config()
+    if config is not None and _mf_mark(config, [item["id"]]):
+        item["unread"] = False
+
+
+def digests(show=True):
+    """The digests of mf_setup's digest category, newest first: a list to
+    read them one by one (Enter), mark one read (d), or go to the RSS feeds
+    (f). Returns the key that left the list ("q" or "f"), the count with
+    show=False, None when they could not be fetched (said why). Leaving the
+    list lets their texts go: it is fetched again next time."""
+    global _DIGESTS
+    try:
+        while True:
+            if not _load_digests():
+                return None
+            if not show:
+                return len(_DIGESTS)
+            pos = 0
+            while True:
+                labels = [item["title"] for item in _DIGESTS]
+                hints = ["new" if item["unread"] else "" for item in _DIGESTS]
+                key, pos = _pick("Digests", labels, hints, _DIGEST_KEYS, pos)
+                if key in ("enter", "right"):
+                    _digest_read(_DIGESTS[pos])
+                elif key == "d":
+                    _digest_done(_DIGESTS[pos])
+                elif key == "f":
+                    return "f"
+                elif key == "r":
+                    break
+                elif key in _BACK:
+                    return "q"
+    finally:
+        if show:
+            _DIGESTS = []
+            gc.collect()
 
 
 def add_feed_prompt():
@@ -1071,7 +1553,8 @@ def help():
     print("setup()       Show settings")
     print("mf()          Miniflux unread")
     print("mf_done()     Mark them read")
-    print("mf_setup(u,k) Miniflux server")
+    print("digests()     Miniflux digests")
+    print("mf_setup(u,k[,cat]) Miniflux server")
     print("tip: import rss_news as n")
 
 
