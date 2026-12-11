@@ -234,8 +234,8 @@ input / output tokens) at `low` effort: a short answer measured about 70
 input and 350 output tokens, thinking included, under a cent.
 Effort (`low`, `medium`, `high`, `xhigh`, `max`) sets how long Claude
 thinks: higher is slower and dearer (thinking is billed as output), and the
-token limit and the wait grow with it; at `high` a hard question can wait
-a minute or more for its first word.
+token limit and the wait for the first word grow with it (measured: under
+a second at `low`, 5 s at `high` on a two-part maths question).
 Replies stream in as they are generated, word-wrapped to the screen; q or
 Esc stops one while it streams (not during the wait for its first word).
 When Claude's safety filter would decline a question, another Claude model

@@ -155,8 +155,9 @@ def set_model(model):
 
 def set_effort(level):
     """How hard Claude thinks: low (default), medium, high, xhigh, max. Higher
-    is slower and dearer: thinking is billed as output, and a reply at high can
-    wait minutes for its first word (q stops it only once words arrive)."""
+    is slower and dearer: thinking is billed as output, and the first word
+    waits for it (5 s at high on a maths question, measured; q stops a reply
+    only once words arrive)."""
     value = str(level).strip().lower()
     if value not in EFFORTS:
         print("Effort:", ", ".join(EFFORTS))
