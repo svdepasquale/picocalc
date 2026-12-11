@@ -1,6 +1,7 @@
 # Shared part of the host-side checks. One file per area imports it:
 #   test_core.py    pico_utils, gfx and its console, menu, go, main, default_style
-#   test_net.py     wifi_manager, openrouter_ai, weather, pico_utils' network helpers
+#   test_net.py     wifi_manager, weather, pico_utils' network helpers
+#   test_ai.py      ai_chat (Claude and OpenAI-compatible servers)
 #   test_news.py    rss_news, Miniflux, notes
 #   test_tools.py   files, apps, scientific_calc
 #   test_hw.py      synthesizer, clock_ntp, sys_status
@@ -143,7 +144,7 @@ class FakeVt:
         return len(text)
 
 
-# the HTTP side of rss_news, openrouter_ai and weather: a socket-like body, a
+# the HTTP side of rss_news, ai_chat and weather: a socket-like body, a
 # response over it and a requests module that answers from a script
 
 
@@ -184,6 +185,30 @@ class ScriptedRequests:
     def request(self, method, url, **kw):
         self.calls.append((method, url, kw))
         return self.responses.pop(0)
+
+
+class FailingRequests:
+    def __init__(self, error):
+        self.error = error
+        self.calls = 0
+
+    def request(self, method, url, **kw):
+        self.calls += 1
+        raise self.error
+
+
+class CutRaw:
+    # hands out `data`, then the connection drops
+    def __init__(self, data, error):
+        self.data, self.error = data, error
+
+    def readinto(self, buf):
+        if not self.data:
+            raise self.error
+        n = min(len(buf), len(self.data))
+        buf[:n] = self.data[:n]
+        self.data = self.data[n:]
+        return n
 
 
 # gfx drawing on a display that records the calls: the gfx and console tests of

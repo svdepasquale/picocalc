@@ -19,7 +19,7 @@ from pico_utils import settings as _settings, ticks_diff as _ticks_diff, ticks_m
 from pico_utils import BLACK, BCYAN, BWHITE, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-03.1"
+MODULE_VERSION = "2026-12-11.1"
 LOW_MEMORY = 60000  # below this, idle apps are unloaded before opening another
 REFRESH_MS = 30000  # status bar refresh while the menu waits
 WAIT_MS = 1000  # the menu looks at the status this often (a background join)
@@ -27,7 +27,7 @@ READY_MS = [None]  # ticks_ms() when the menu was first drawn
 _BACK = ("q", "Q", "esc", "eof")
 _APP_MODULES = (
     "wifi_manager",
-    "openrouter_ai",
+    "ai_chat",
     "rss_news",
     "weather",
     "notes",
@@ -107,7 +107,7 @@ def _wifi():
 
 
 def _ai():
-    _load("openrouter_ai").chat()
+    _load("ai_chat").chat()
 
 
 def _news():
@@ -286,9 +286,13 @@ def _hint_wifi():
 
 
 def _hint_ai():
-    config = _load_json("openrouter_config.json") or {}
-    model = config.get("model")
-    return str(model).split("/")[-1] if model else ""
+    config = _load_json("ai_config.json") or {}
+    if config.get("endpoint"):
+        return str(config.get("endpoint_model") or "local")
+    if not config.get("key"):
+        return ""
+    model = str(config.get("model") or "claude-opus-5-5")
+    return model[7:] if model.startswith("claude-") else model
 
 
 def _hint_weather():
@@ -392,7 +396,7 @@ _ABOUT = {
         (("c", "connect"), ("s", "saved"), ("f", "forget")),
     ),
     "2": (
-        "Ask Claude, or any OpenRouter model or a server on your network. Answers appear as they are written.",
+        "Ask Claude (Opus unless you pick another) or a server on your network. Answers appear as they are written.",
         (("Enter", "send"), ("empty line", "back")),
     ),
     "3": (
