@@ -628,4 +628,37 @@ def test_space_plays_through():
         undo(sleeps)
 
 
+def test_space_no_room_for_the_view():
+    # a MemoryError for the View still gives the screen and speakers back
+    closed = []
+
+    class Part:
+        fb = bytearray(8)
+
+        def __init__(self, name):
+            self.name = name
+
+        def close(self):
+            closed.append(self.name)
+
+    def no_view(fb):
+        raise MemoryError("memory allocation failed")
+
+    got = []
+
+    def body():
+        try:
+            space.play()
+        except MemoryError:
+            got.append("MemoryError")
+
+    saved = swap(space, {"_Screen": lambda: Part("screen"), "_Sound": lambda: Part("sound"), "_Pad": lambda: None, "View": no_view})
+    try:
+        with_store(body)
+    finally:
+        unswap(space, saved)
+    check("raised", got, ["MemoryError"] if space.framebuf is not None else [])
+    check("given back", sorted(closed), ["screen", "sound"] if space.framebuf is not None else [])
+
+
 run(globals())
