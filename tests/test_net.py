@@ -33,6 +33,11 @@ def test_http_request_timeout():
     check("fallback drops timeout", "timeout" in old.calls[0][2], False)
 
 
+def test_http_module_is_the_toolkits():
+    # never the firmware's requests: unchecked TLS, keys sent on to redirects
+    check("pico_net", pu.http_module().__name__, "pico_net")
+
+
 def test_http_request_user_agent():
     req = FakeRequests()
     pu.http_request(req, "GET", "http://x", headers={"X-Auth-Token": "t"})
