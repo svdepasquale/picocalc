@@ -569,6 +569,32 @@ def test_wifi_scan_error_in_words():
 
 
 
+def test_weather_screen_stray_key():
+    # a key the screen does not use leaves it as it is: no new request
+    import menu
+
+    reports = []
+
+    class Weather:
+        def report(self, days):
+            reports.append(days)
+
+    choose_keys = ["x", None]
+    read_keys = ["y", "r"]
+
+    def choose(title, body, keys):
+        body()
+        return choose_keys.pop(0)
+
+    saved = swap(menu, {"_load": lambda name: Weather(), "_choose": choose, "_read_key": lambda *a: read_keys.pop(0)})
+    try:
+        menu._weather()
+    finally:
+        unswap(menu, saved)
+    check("fetched twice: at start and on r", reports, [3, 3])
+    check("every key read", (choose_keys, read_keys), ([], []))
+
+
 def test_wifi_names_with_controls_left_out():
     check("ESC name", wifi_manager._decode_ssid(b"Free\x1b[40;1HWiFi"), "")
     check("normal name", wifi_manager._decode_ssid(b"Casa 5G"), "Casa 5G")

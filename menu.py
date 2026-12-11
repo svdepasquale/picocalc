@@ -4,7 +4,7 @@ import gc
 import sys
 
 import gfx
-from pico_utils import DISPLAY_WIDTH
+from pico_utils import DISPLAY_WIDTH, clean as _clean
 from pico_utils import ensure_screen as _ensure_screen
 from pico_utils import key_bar as _key_bar, load_json as _load_json, paint as _paint
 from pico_utils import read_key as _read_key, read_line as _read_line
@@ -152,10 +152,16 @@ def _weather():
     def body():
         m.report(3)  # now and the forecast, one request
 
+    fetch = True
     while True:
-        key = _choose("Weather", body, (("r", "refresh"), ("c", "city")))
+        if fetch:
+            key = _choose("Weather", body, (("r", "refresh"), ("c", "city")))
+        else:
+            key = _read_key()  # a stray key: no new request, the screen stays
+            key = None if key in _BACK else key
         if key is None:
             return
+        fetch = key in ("r", "c")
         if key == "c":
             city = _read_line("City then Enter: ")
             if city:
@@ -617,7 +623,7 @@ def _launch(index):
         print("Out of memory.")
         _wait_key()
     except Exception as error:
-        print("Error:", error)
+        print("Error:", _clean(error))
         _wait_key()
 
 
@@ -629,7 +635,7 @@ def _autoconnect():
     try:
         _load("wifi_manager").start_join()
     except Exception as error:
-        print("WiFi:", error)
+        print("WiFi:", _clean(error))
 
 
 def run(connect=True):
