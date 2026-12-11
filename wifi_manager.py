@@ -24,7 +24,7 @@ WLAN_WARMUP_MS = 800
 SCAN_RETRY_COUNT = 2
 SCAN_RETRY_DELAY_MS = 1200
 MAX_CONNECT_CANDIDATES = 2
-WIFI_MANAGER_VERSION = "2026-11-10.1"
+WIFI_MANAGER_VERSION = "2026-12-11.1"
 _NETWORK_MODULE = None
 
 # wlan.status() in words, for the WiFi screen and failed connects: the rp2
@@ -112,19 +112,18 @@ def scan_networks(wlan):
     """(ssid, rssi, auth) for each name, strongest first: auth is the scan's
     security field, 0 for an open network (None if the scan has none)."""
     results = wlan.scan()
-    networks = []
-    seen = set()
+    best = {}
 
     for item in results:
         ssid = _decode_ssid(item[0])  # whole: spaces can be part of a name
         rssi = item[3]
-
-        if not ssid or ssid in seen:
+        if not ssid:
             continue
+        old = best.get(ssid)
+        if old is None or rssi > old[1]:  # a name on two access points: the nearer one
+            best[ssid] = (ssid, rssi, item[4] if len(item) > 4 else None)
 
-        seen.add(ssid)
-        networks.append((ssid, rssi, item[4] if len(item) > 4 else None))
-
+    networks = list(best.values())
     networks.sort(key=lambda x: x[1], reverse=True)
     return networks
 
@@ -533,9 +532,10 @@ def forget(name_or_index):
         pos = int(name_or_index) - 1
         if 0 <= pos < len(names):
             name = names[pos]
-    except ValueError:
-        if name_or_index in credentials:
-            name = name_or_index
+    except (TypeError, ValueError):
+        pass
+    if name is None and name_or_index in credentials:
+        name = name_or_index  # also a name of digits only, like "12345678"
     if name is None:
         print("Not found.")
         return False

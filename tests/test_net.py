@@ -207,6 +207,9 @@ def test_wifi_saved_forget():
         check("left", wifi_manager.saved(), ["home"])
         check("forget by name", wifi_manager.forget("home"), True)
         check("unknown", wifi_manager.forget("nope"), False)
+        wifi_manager.save_credentials({"12345678": "p", "b": "p", "c": "p"})
+        check("a name of digits", (wifi_manager.forget("12345678"), wifi_manager.saved()), (True, ["b", "c"]))
+        check("a number still picks by place", (wifi_manager.forget("2"), wifi_manager.saved()), (True, ["b"]))
     finally:
         wifi_manager.CREDENTIALS_FILE = saved
         rm_tmp(TMP)
@@ -517,6 +520,8 @@ def test_wifi_open_networks_and_nine():
     items = [_scan_item("net{}".format(i).encode(), -50 - i) for i in range(12)]
     items.append(_scan_item(b"cafe", -40, auth=0))
     check("auth kept", wifi_manager.scan_networks(FakeWlan(items[:1]))[0], ("net0", -50, 5))
+    twice = FakeWlan([(b"mesh", b"", 1, -85, 3, 0), (b"mesh", b"", 6, -40, 3, 0)])
+    check("a name on two access points: the stronger", wifi_manager.scan_networks(twice), [("mesh", -40, 3)])
     wlan = FakeWlan(items, reach={"cafe": 3})
 
     def run():
