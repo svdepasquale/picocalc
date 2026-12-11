@@ -350,7 +350,11 @@ def test_snake_plays_to_the_end():
 
     def body(fake, vt):
         pad = ScriptPad([(("m",), ()), (("m",), ())] + [((), ())] * 300)
-        saved = swap(snake, {"_Pad": lambda: pad, "_ticks_ms": ticks})
+        # the food in a corner, off the snake's way: a random cell on its
+        # row was eaten 1.7% of the runs (best 1)
+        game = snake.new_game
+        corner = lambda width, height: game(width, height, FakeRng([]))
+        saved = swap(snake, {"_Pad": lambda: pad, "_ticks_ms": ticks, "new_game": corner})
         sleeps = no_sleep((games, snake))
         keys_from([ord("q")])
         try:
