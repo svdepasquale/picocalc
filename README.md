@@ -234,8 +234,9 @@ input / output tokens) at `low` effort: a short answer measured about 70
 input and 350 output tokens, thinking included, under a cent.
 Effort (`low`, `medium`, `high`, `xhigh`, `max`) sets how long Claude
 thinks: higher is slower and dearer (thinking is billed as output), and the
-token limit and the wait for the first word grow with it (measured: under
-a second at `low`, 5 s at `high` on a two-part maths question).
+token limit and the wait for the first word grow with it (measured from a
+Mac: under a second at `low`, 5 s at `high` on a two-part maths question;
+on the PicoCalc a short reply at `low` took about 4 s, connection included).
 Replies stream in as they are generated, word-wrapped to the screen; q or
 Esc stops one while it streams (not during the wait for its first word).
 When Claude's safety filter would decline a question, another Claude model
@@ -372,7 +373,10 @@ paragraph each), News opens on them:
 - Miniflux's entry list always carries each entry's whole text (about
   11 KB of JSON a digest): the list is read entry by entry, never whole;
   when the texts don't all fit in memory only the titles are kept and each
-  digest is fetched alone when opened (a few seconds more)
+  digest is fetched alone when opened. Measured on the PicoCalc: with every
+  text kept the list came up in 16-24 s and a digest then opens at once;
+  with titles only the list took 7 s and each digest 5.5 s more. Below
+  200 KB of free memory News first unloads the apps that sit idle
 
 ## System status
 - `import sys_status as s`
