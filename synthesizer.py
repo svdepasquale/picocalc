@@ -17,7 +17,7 @@ from pico_utils import (
 )
 
 
-MODULE_VERSION = "2026-10-12.1"
+MODULE_VERSION = "2026-12-11.1"
 
 # ── audio ───────────────────────────────────────
 SAMPLE_RATE = 22050
@@ -26,10 +26,14 @@ BUF_SZ = CHUNK * 2
 TBL_LEN = 256
 
 # ── state ───────────────────────────────────────
-_pin = 28              # I2S SD (data) pin
+_i2s_pins = None       # (sck, sd) of an external I2S DAC, WS = SCK + 1: set_i2s()
 _pwm_pins = (26, 27)   # PicoCalc speakers L/R (official boot.py)
-# PWM by default: I2S needs an external DAC, and its default SCK/WS
-# (GP16/17) are the PicoCalc SD card pins
+# PWM by default: I2S needs an external DAC, on pins set_i2s() is given.
+# Refused there, the GPIOs the PicoCalc and the Pico 2W already use: PSRAM
+# 2-5, 20, 21; keyboard I2C 6, 7; display SPI1 10-15; SD card SPI0 16-19 and
+# its card detect 22; the radio 23-25, 29; the speakers 26, 27. (The old
+# fixed SCK/WS, GP16/17, were the SD card's: /sd stopped until a reset.)
+_BUSY_PINS = (2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29)
 _use_pwm = True
 _vol = 70
 _wave = "sine"
@@ -75,11 +79,15 @@ def _init_audio():
     if _i2s is not None and _i2s_cfg == cfg:
         return _i2s
     _deinit_audio()
+    if _i2s_pins is None:
+        print("No I2S pins: set_i2s(sck, sd)")
+        return None
+    sck, sd = _i2s_pins
     try:
         from machine import I2S, Pin
         _i2s = I2S(
             0,
-            sck=Pin(16), ws=Pin(17), sd=Pin(_pin),
+            sck=Pin(sck), ws=Pin(sck + 1), sd=Pin(sd),
             mode=I2S.TX, bits=16, format=I2S.MONO,
             rate=SAMPLE_RATE, ibuf=4096,
         )
@@ -604,17 +612,26 @@ def demo(name=None):
     return seq(song, 60000 // max(_bpm, 30))
 
 
-def set_pin(pin):
-    """Set I2S audio SD (data) output pin."""
-    global _pin
-    val = int(pin)
-    if val < 0 or val > 28:
-        print("Invalid pin (0-28).")
-        return _pin
-    _pin = val
+def set_i2s(sck, sd):
+    """Pins of an external I2S DAC: set_i2s(8, 28) is SCK GP8, WS GP9 (WS is
+    always SCK + 1) and SD (data) GP28. A pin the PicoCalc uses is refused."""
+    global _i2s_pins
+    try:
+        pins = (int(sck), int(sck) + 1, int(sd))
+    except (TypeError, ValueError):
+        print("Pins are GPIO numbers.")
+        return _i2s_pins
+    for pin in pins:
+        if pin < 0 or pin > 29 or pin in _BUSY_PINS:
+            print("GP{}: not free on the PicoCalc.".format(pin))
+            return _i2s_pins
+    if pins[2] in pins[:2]:
+        print("SD differs from SCK and WS.")
+        return _i2s_pins
+    _i2s_pins = (pins[0], pins[2])
     _deinit_audio()
-    print("I2S pin:", _pin)
-    return _pin
+    print("I2S: SCK {} WS {} SD {}".format(*pins))
+    return _i2s_pins
 
 
 def _pins_label():
@@ -640,11 +657,16 @@ def set_pwm_pin(*pins):
 def use_pwm(enabled=True):
     """Switch between PWM (built-in speakers) and I2S (external DAC) output.
     use_pwm(True)  -> PWM mode (PicoCalc speakers, GP26/27, default)
-    use_pwm(False) -> I2S mode (external DAC; SCK/WS = SD card pins)"""
+    use_pwm(False) -> I2S mode (external DAC on set_i2s()'s pins)"""
     global _use_pwm
     _use_pwm = bool(enabled)
     _deinit_audio()
-    mode = "PWM pins:{}".format(_pins_label()) if _use_pwm else "I2S pin:{}".format(_pin)
+    if _use_pwm:
+        mode = "PWM pins:" + _pins_label()
+    elif _i2s_pins is None:
+        mode = "I2S, no pins: set_i2s(sck, sd)"
+    else:
+        mode = "I2S SCK {} SD {}".format(*_i2s_pins)
     print("Audio out:", mode)
     return _use_pwm
 
@@ -678,11 +700,11 @@ def help():
     print("duration(ms)  Note length")
     print("use_pwm(b)    PWM/I2S (def PWM)")
     print("set_pwm_pin(n..) def 26,27")
-    print("set_pin(n)    I2S SD pin (def 28)")
+    print("set_i2s(c,d)  I2S SCK, SD pins")
     print("close()       Release audio")
     print("tip: import synthesizer as sy")
-    print("tip: I2S needs a DAC and uses")
-    print("     GP16/17 = SD card pins")
+    print("tip: I2S needs a DAC: WS=SCK+1,")
+    print("     PicoCalc pins refused")
 
 
 def h():
