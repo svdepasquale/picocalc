@@ -17,7 +17,7 @@ from pico_utils import (
 )
 
 
-MODULE_VERSION = "2026-12-11.1"
+MODULE_VERSION = "2026-12-11.2"
 
 # ── audio ───────────────────────────────────────
 SAMPLE_RATE = 22050
@@ -29,11 +29,14 @@ TBL_LEN = 256
 _i2s_pins = None       # (sck, sd) of an external I2S DAC, WS = SCK + 1: set_i2s()
 _pwm_pins = (26, 27)   # PicoCalc speakers L/R (official boot.py)
 # PWM by default: I2S needs an external DAC, on pins set_i2s() is given.
-# Refused there, the GPIOs the PicoCalc and the Pico 2W already use: PSRAM
-# 2-5, 20, 21; keyboard I2C 6, 7; display SPI1 10-15; SD card SPI0 16-19 and
-# its card detect 22; the radio 23-25, 29; the speakers 26, 27. (The old
-# fixed SCK/WS, GP16/17, were the SD card's: /sd stopped until a reset.)
-_BUSY_PINS = (2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29)
+# Refused there, the GPIOs the PicoCalc v2.0 mainboard wires (its schematic):
+# UART0 0, 1 (to the USB-C serial bridge, through a switch); PSRAM 2-5, 20,
+# 21; keyboard I2C 6, 7; UART1 8, 9 (to the keyboard MCU's UART3); display
+# SPI1 10-15; SD card SPI0 16-19 and its card detect 22; the radio 23-25, 29;
+# the speakers 26, 27. Only GP28 is left (on the J703 header), and a DAC
+# needs three: on a PicoCalc every choice is refused. (The old fixed SCK/WS,
+# GP16/17, were the SD card's: /sd stopped until a reset.)
+_BUSY_PINS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29)
 _use_pwm = True
 _vol = 70
 _wave = "sine"
@@ -613,8 +616,9 @@ def demo(name=None):
 
 
 def set_i2s(sck, sd):
-    """Pins of an external I2S DAC: set_i2s(8, 28) is SCK GP8, WS GP9 (WS is
-    always SCK + 1) and SD (data) GP28. A pin the PicoCalc uses is refused."""
+    """Pins of an external I2S DAC: SCK, WS (always SCK + 1) and SD (data).
+    A pin the PicoCalc wires is refused: all but GP28, so a PicoCalc has no
+    three for a DAC."""
     global _i2s_pins
     try:
         pins = (int(sck), int(sck) + 1, int(sd))
@@ -623,7 +627,7 @@ def set_i2s(sck, sd):
         return _i2s_pins
     for pin in pins:
         if pin < 0 or pin > 29 or pin in _BUSY_PINS:
-            print("GP{}: not free on the PicoCalc.".format(pin))
+            print("GP{}: not free on the PicoCalc (only GP28 is).".format(pin))
             return _i2s_pins
     if pins[2] in pins[:2]:
         print("SD differs from SCK and WS.")
@@ -703,8 +707,8 @@ def help():
     print("set_i2s(c,d)  I2S SCK, SD pins")
     print("close()       Release audio")
     print("tip: import synthesizer as sy")
-    print("tip: I2S needs a DAC: WS=SCK+1,")
-    print("     PicoCalc pins refused")
+    print("tip: I2S needs a DAC on 3 free")
+    print("     pins: a PicoCalc has 1, GP28")
 
 
 def h():

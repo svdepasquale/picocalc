@@ -114,14 +114,18 @@ _I2SMachine.Pin = lambda n: n
 
 def test_synth_i2s_pins():
     out = []
-    saved = (sys.modules.get("machine"), synth._i2s_pins)
+    saved = (sys.modules.get("machine"), synth._i2s_pins, synth._BUSY_PINS)
     sys.modules["machine"] = _I2SMachine
     synth.print = lambda *args, **kw: out.append(" ".join(str(a) for a in args))
     try:
         synth._i2s_pins = None
         check("no pins at first", (synth._init_audio(), out[-1]), (None, "No I2S pins: set_i2s(sck, sd)"))
-        check("the SD card's clock refused", (synth.set_i2s(16, 28), out[-1]), (None, "GP16: not free on the PicoCalc."))
-        check("WS on the radio refused", (synth.set_i2s(28, 8), out[-1]), (None, "GP29: not free on the PicoCalc."))
+        refused = "not free on the PicoCalc (only GP28 is)."
+        check("the SD card's clock refused", (synth.set_i2s(16, 28), out[-1]), (None, "GP16: " + refused))
+        check("WS on the radio refused", (synth.set_i2s(28, 8), out[-1]), (None, "GP29: " + refused))
+        check("UART1, the keyboard MCU's, refused", (synth.set_i2s(8, 28), out[-1]), (None, "GP8: " + refused))
+        check("UART0, the USB-C serial's, refused", (synth.set_i2s(0, 28), out[-1]), (None, "GP0: " + refused))
+        synth._BUSY_PINS = ()  # a board with GP8, GP9 and GP28 free
         check("SD on WS refused", (synth.set_i2s(8, 9), out[-1]), (None, "SD differs from SCK and WS."))
         check("free pins", (synth.set_i2s(8, 28), out[-1]), ((8, 28), "I2S: SCK 8 WS 9 SD 28"))
         del _RecI2S.made[:]
@@ -137,6 +141,7 @@ def test_synth_i2s_pins():
         else:
             sys.modules["machine"] = saved[0]
         synth._i2s_pins = saved[1]
+        synth._BUSY_PINS = saved[2]
         synth._use_pwm = True
         del synth.print
 

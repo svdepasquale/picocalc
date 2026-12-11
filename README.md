@@ -597,23 +597,16 @@ Commands:
 3. `8` (Clock) → `z` → `1` (Italy: UTC+1 with EU summer time).
 
 ## Synthesizer
-Software tone/note synthesizer. Supports PWM output (built-in PicoCalc speakers) and I2S output (external DAC).
+Software tone/note synthesizer, played through PWM on the built-in PicoCalc speakers. Its I2S output, for an external DAC, finds no free pins on a PicoCalc (below).
 
 Audio output modes:
 - **PWM mode** (default): drives the PicoCalc speakers on GP26 (L) and GP27 (R); produces square waves
-- **I2S mode**: an external DAC on the pins given to `sy.set_i2s(sck, sd)` (WS is always SCK + 1); produces sine/square/saw/triangle waveforms; enable with `sy.use_pwm(False)`. No pins are set until then, and the ones the PicoCalc uses (PSRAM, keyboard, display, SD card, radio, speakers) are refused: the old fixed GP16/GP17 were the SD card's, and `/sd` stopped until a reset.
+- **I2S mode**: an external DAC on the pins given to `sy.set_i2s(sck, sd)` (WS is always SCK + 1), for sine/square/saw/triangle waveforms, enabled with `sy.use_pwm(False)`. The PicoCalc v2.0 mainboard wires every GPIO but GP28 (on its J703 header): GP0/GP1 carry UART0 to the USB-C serial bridge, GP8/GP9 UART1 to the keyboard controller, the others the PSRAM, keyboard, display, SD card, radio and speakers. A DAC needs three pins, so `set_i2s` refuses every choice on a PicoCalc (the old fixed GP16/GP17 were the SD card's, and `/sd` stopped until a reset).
 
 Quick start (PicoCalc built-in speakers):
 1. `import synthesizer as sy`
 2. `sy.tone(440, 500)` → play 440 Hz for 500 ms
 3. `sy.piano()` → interactive keyboard mode
-
-Quick start (external I2S DAC):
-1. Connect the DAC to free GPIOs, for example SCK→GP8, WS→GP9, SD→GP28
-2. `import synthesizer as sy`
-3. `sy.set_i2s(8, 28)` → SCK GP8, WS GP9, SD GP28
-4. `sy.use_pwm(False)` → switch to I2S output
-5. `sy.piano()` → interactive keyboard mode
 
 Commands:
 - `import synthesizer as sy`
@@ -633,7 +626,7 @@ Commands:
 - `sy.use_pwm(True)` → use PWM output (built-in speakers, default)
 - `sy.use_pwm(False)` → use I2S output (external DAC)
 - `sy.set_pwm_pin(26, 27)` → change PWM output pin(s)
-- `sy.set_i2s(8, 28)` → I2S pins: SCK (WS = SCK + 1) and SD
+- `sy.set_i2s(sck, sd)` → I2S pins: SCK (WS = SCK + 1) and SD (none free on a PicoCalc)
 - `sy.close()` → release audio hardware
 - `sy.ver()` / `sy.help()` / `sy.h()`
 
@@ -649,7 +642,7 @@ Controls: +/- octave, 1-4 waveform, r redraw, q/Esc quit
 Troubleshooting:
 - No sound from PicoCalc speakers: run `sy.use_pwm(True)` then `sy.tone(440, 300)`
 - If wrong pin: run `sy.set_pwm_pin(n)` with the correct pin number(s)
-- PWM produces square waves only; for other waveforms use I2S mode with external DAC
+- PWM produces square waves only; the other waveforms need an I2S DAC, for which a PicoCalc has no free pins
 - `q`/Esc exits piano mode and clears the screen
 
 ## File manager
