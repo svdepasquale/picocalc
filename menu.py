@@ -19,8 +19,12 @@ from pico_utils import settings as _settings, ticks_diff as _ticks_diff, ticks_m
 from pico_utils import BLACK, BCYAN, BWHITE, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-11.1"
+MODULE_VERSION = "2026-12-11.2"
 LOW_MEMORY = 60000  # below this, idle apps are unloaded before opening another
+# News's digests want more: below this, idle apps go before they load. On the
+# device (2026-12-11) the load kept every text from 265 KB free, went titles
+# only at 163 KB and stopped at 122 KB; with every app loaded 115 KB were left.
+DIGEST_MEMORY = 200000
 REFRESH_MS = 30000  # status bar refresh while the menu waits
 WAIT_MS = 1000  # the menu looks at the status this often (a background join)
 READY_MS = [None]  # ticks_ms() when the menu was first drawn
@@ -55,15 +59,21 @@ def _mem_free():
         return 1 << 30
 
 
+def _unload_idle(keep):
+    # Every app module but `keep` and those whose service or tick runs (a new
+    # import of one would be a second copy, its work still running).
+    work = _background_work()
+    for other in _APP_MODULES:
+        mod = sys.modules.get(other)
+        if other != keep and mod is not None and not _working(mod, work):
+            del sys.modules[other]
+    gc.collect()
+
+
 def _load(name):
     gc.collect()
     if name not in sys.modules and _mem_free() < LOW_MEMORY:
-        work = _background_work()
-        for other in _APP_MODULES:
-            mod = sys.modules.get(other)
-            if other != name and mod is not None and not _working(mod, work):
-                del sys.modules[other]
-        gc.collect()
+        _unload_idle(name)
     return __import__(name)
 
 
@@ -115,6 +125,8 @@ def _news():
     if n.has_digests():
         # the day's Miniflux digests first; f (or a failed fetch) leads to
         # the feeds and the plain unread list below
+        if _mem_free() < DIGEST_MEMORY:
+            _unload_idle("rss_news")
         key = n.digests()
         if key is None:
             _wait_key()
