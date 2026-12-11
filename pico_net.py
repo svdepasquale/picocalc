@@ -5,13 +5,15 @@ redirect asks again with the same headers (API keys included, to any host,
 even over http) and no timeout. Here:
 
 - TLS is verified against the roots below whenever a request carries a
-  credential (Authorization, X-Auth-Token) to a public host: the OpenRouter
-  and Miniflux keys. Public content (feeds, weather) stays unverified: each
+  credential (Authorization, X-Api-Key, X-Auth-Token) to a public host: the
+  Anthropic and Miniflux keys, an AI endpoint's own key. Public content
+  (feeds, weather) stays unverified: each
   verified handshake costs 1.4-3.7 s and 10-15 KB of heap on the device
   (measured 2026-10-11). The check needs the clock: it reads 2021 after
   power-on until NTP, and certificates are then "not yet valid".
 - Redirects: three at most, the same timeout each hop, credential headers
-  dropped when the scheme, host or port changes.
+  dropped when the scheme, host or port changes; a 307/308 that would carry
+  the body there is refused.
 - Bodies read through .content/.text/.json() are capped (max_bytes).
 
 Upkeep: if a provider moves to a CA whose root is not below, its verified
@@ -25,14 +27,14 @@ except ImportError:
     import json
 
 
-MODULE_VERSION = "2026-12-02.1"
+MODULE_VERSION = "2026-12-11.2"
 USER_AGENT = "PicoCalc"
 TIMEOUT = 15
 MAX_BYTES = 65536  # what .content reads at most
 MAX_REDIRECTS = 3
 MAX_HEAD = 8192  # status line and headers
-CREDENTIAL_HEADERS = ("authorization", "x-auth-token", "proxy-authorization", "cookie")
-_VERIFY_HEADERS = ("authorization", "x-auth-token", "proxy-authorization")
+CREDENTIAL_HEADERS = ("authorization", "x-api-key", "x-auth-token", "proxy-authorization", "cookie")
+_VERIFY_HEADERS = ("authorization", "x-api-key", "x-auth-token", "proxy-authorization")
 _PRIVATE_SUFFIXES = (".local", ".lan", ".home", ".internal", ".home.arpa")
 
 # Trust anchors, DER in base64, decoded only for a verified request.
@@ -66,7 +68,7 @@ _ROOTS = (
     "2tIMPNuzjsmhDYAPexZ3FL//2wmUspO8IFgV6dtxQ/PeEMMA3KgqlbbC1j+Qa3bbbP6MvPJw"
     "NQzcmRk13NfIRmPVNnGuV/u3gm3c"
     ),
-    # Google Trust Services LLC, GTS Root R4 (ECDSA P-384): openrouter.ai, leaf <- WE1 <- R4, until 2036-06-22
+    # Google Trust Services LLC, GTS Root R4 (ECDSA P-384): api.anthropic.com and openrouter.ai, leaf <- WE1 <- R4, until 2036-06-22
     (
     "MIICCTCCAY6gAwIBAgINAgPlwGjvYxqccpBQUjAKBggqhkjOPQQDAzBHMQswCQYDVQQGEwJV"
     "UzEiMCAGA1UEChMZR29vZ2xlIFRydXN0IFNlcnZpY2VzIExMQzEUMBIGA1UEAxMLR1RTIFJv"
@@ -460,6 +462,10 @@ def request(method, url, data=None, json=None, headers=None, timeout=TIMEOUT, ve
         if (status == 303 and method not in ("GET", "HEAD")) or (status in (301, 302) and method == "POST"):
             method, body = "GET", None
             headers = dict((k, v) for k, v in headers.items() if k.lower() != "content-type")
+        elif body and split_url(url)[:3] != split_url(new_url)[:3]:
+            # 307/308 would send the body (a question to the AI) on to a
+            # server it was not meant for
+            raise ValueError("refused: redirect with a body to " + split_url(new_url)[1])
         url = new_url
     raise ValueError("too many redirects")
 
