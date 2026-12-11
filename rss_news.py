@@ -33,7 +33,7 @@ MAX_SUMMARY_CHARS = 480
 DEFAULT_PREVIEW_CHARS = 110
 DEFAULT_ITEMS_PER_FEED = 2
 MAX_FEEDS = 12
-MODULE_VERSION = "2026-12-11.1"
+MODULE_VERSION = "2026-12-11.2"
 
 DEFAULT_FEEDS = [
     {"name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
@@ -861,6 +861,27 @@ def _mf_config(quiet=False):
     return None
 
 
+def mf_topics(*names):
+    """mf_topics('News', 'Tech'): News lists only the digests of these topics,
+    the newest of each (a digest's title starts with its topic: 'Tech · 11
+    dicembre'), and stops reading the category once it has them all.
+    mf_topics('') lists every digest again; mf_topics() shows the setting."""
+    config = _mf_config()
+    if config is None:
+        return None
+    if names:
+        topics = [str(n).strip() for n in names if str(n).strip()]
+        if topics:
+            config["topics"] = topics
+        else:
+            config.pop("topics", None)
+        if not save_json(MF_CONFIG_FILE, config):
+            return None
+    topics = config.get("topics") if isinstance(config.get("topics"), list) else []
+    print("Digests:", _clip(_clean(", ".join(str(t) for t in topics)), 40) if topics else "all")
+    return topics
+
+
 def _mf_items(data):
     entries = data.get("entries") if isinstance(data, dict) else None
     if not isinstance(entries, list):
@@ -1075,7 +1096,8 @@ def has_digests():
 
 def _mf_split(raw, buf, on_entry):
     # Calls on_entry(memoryview) with each object of the body's "entries"
-    # array as soon as it is whole, so the list never sits in memory at once.
+    # array as soon as it is whole, so the list never sits in memory at once;
+    # a true answer from on_entry stops the reading there.
     # Strings are skipped with find() (a quote after an odd run of
     # backslashes is escaped); only the bytes between them are looked at one
     # by one. An entry that outgrows buf is left out. Returns the count.
@@ -1132,7 +1154,8 @@ def _mf_split(raw, buf, on_entry):
                 depth -= 1
                 if depth == 2 and c == 125 and start >= 0:
                     count += 1
-                    on_entry(view[start : i + 1])
+                    if on_entry(view[start : i + 1]):
+                        return count  # it has what it wants: the rest is not read
                     start = -1
             i += 1
 
@@ -1266,9 +1289,20 @@ def _digest_lines(blocks):
     return lines
 
 
-def _digest_item(view, with_text=True):
+def _topic(title, topics):
+    # The one of topics (lower case) that title starts with, as a word
+    # ("Tech · 11 dicembre" is Tech's, "Technica · ..." is not); None if none
+    low = title.lower()
+    for topic in topics:
+        if low.startswith(topic) and (len(low) == len(topic) or not low[len(topic)].isalpha()):
+            return topic
+    return None
+
+
+def _digest_item(view, with_text=True, topics=None):
     # A digest from one entry's JSON: id, title, unread and its text blocks
-    # (None when left for later: _digest_fetch gets it alone)
+    # (None when left for later: _digest_fetch gets it alone). With topics
+    # (lower case), one of another topic is None, before its text is made.
     try:
         try:
             entry = json.loads(view)
@@ -1278,12 +1312,17 @@ def _digest_item(view, with_text=True):
         return None
     if not isinstance(entry, dict) or not isinstance(entry.get("id"), int):
         return None
+    title = str(entry.get("title") or "(no title)")
+    topic = _topic(title, topics) if topics else None
+    if topics and topic is None:
+        return None
     content = entry.get("content")
     item = {
         "id": entry["id"],
-        "title": _clean_text(entry.get("title") or "(no title)", MAX_TITLE_CHARS, html=False),
+        "title": _clean_text(title, MAX_TITLE_CHARS, html=False),
         "unread": entry.get("status") == "unread",
         "blocks": None,
+        "topic": topic,
     }
     del entry  # the rest of it (the feed's settings) before the text is made
     if with_text:
@@ -1317,12 +1356,24 @@ def _mf_category(config, requests, fresh=False):
     return None
 
 
+def _mf_topics(config):
+    # mf_topics()' list, lower case: [] for every digest
+    topics = config.get("topics")
+    if not isinstance(topics, list):
+        return []
+    return [str(t).strip().lower() for t in topics if str(t).strip()]
+
+
 def _mf_digests(config, requests, cat):
-    # (status, digests) of the category's newest entries
+    # (status, digests) of the category's newest entries; with mf_topics()
+    # set, the newest of each of those topics, and the reading stops once
+    # it has them all
     try:
         limit = max(1, min(20, int(config.get("digests", MF_DIGESTS))))
     except (TypeError, ValueError):
         limit = MF_DIGESTS
+    topics = _mf_topics(config)
+    wanted = list(topics)  # those not found yet
     path = "/v1/entries?category_id={}&order=published_at&direction=desc&limit={}".format(cat, limit)
     items = []
     lean = [False]
@@ -1334,9 +1385,10 @@ def _mf_digests(config, requests, cat):
         # on a heap left with holes a 10 KB one failed with 247 KB free
         # (unix port, 2026-12-11). Nine calls in a load of seconds.
         gc.collect()
+        item = None
         if not lean[0]:
             try:
-                item = _digest_item(view)
+                item = _digest_item(view, True, wanted)
             except MemoryError:
                 # no room for every text: titles only from here, and each
                 # text is fetched alone when it is opened
@@ -1344,13 +1396,15 @@ def _mf_digests(config, requests, cat):
                 for kept in items:
                     kept["blocks"] = None
                 gc.collect()
-            else:
-                if item is not None:
-                    items.append(item)
-                return
-        item = _digest_item(view, False)
-        if item is not None:
-            items.append(item)
+        if lean[0] and item is None:
+            item = _digest_item(view, False, wanted)
+        if item is None:
+            return False
+        items.append(item)
+        if not topics:
+            return False
+        wanted.remove(item["topic"])  # a second one of it is older
+        return not wanted
 
     try:
         response = _http_request(
@@ -1403,7 +1457,11 @@ def _load_digests():
         print("Fetch err:", _net_error(error))
         return False
     if not items:
-        print("No digests yet.")
+        topics = config.get("topics")
+        if isinstance(topics, list) and topics:
+            print("No digests of:", _clip(_clean(", ".join(str(t) for t in topics)), 36))
+        else:
+            print("No digests yet.")
         return False
     _DIGESTS = items
     return True
@@ -1555,6 +1613,7 @@ def help():
     print("mf_done()     Mark them read")
     print("digests()     Miniflux digests")
     print("mf_setup(u,k[,cat]) Miniflux server")
+    print("mf_topics(..) Digests listed")
     print("tip: import rss_news as n")
 
 

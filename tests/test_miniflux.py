@@ -294,11 +294,11 @@ def test_digests_titles_only_when_short_of_memory():
     real = rss_news._digest_item
     calls = [0]
 
-    def tight(view, with_text=True):
+    def tight(view, with_text=True, topics=None):
         calls[0] += 1
         if with_text and calls[0] == 2:
             raise MemoryError("memory allocation failed")
-        return real(view, with_text)
+        return real(view, with_text, topics)
 
     def run():
         config = _digest_config()
@@ -321,6 +321,48 @@ def test_digests_titles_only_when_short_of_memory():
             unswap(rss_news, saved)
         check("fetched alone", req.calls[1][1], "https://feed.example/v1/entries/2")
         check("then shown", shown[0], "Giorno calmo: meteo & altro...")
+
+    _with_miniflux(run, _digest_config())
+
+
+def test_digest_topics():
+    check("a topic is a word", [rss_news._topic(t, ["news", "tech", "ai"]) for t in ("Tech \u00b7 11 dicembre", "Technica \u00b7 x", "Independent news \u00b7 x", "AI", "NEWS: x")], ["tech", None, None, "ai", "news"])
+    titles = ["News \u00b7 11 dicembre", "Independent news \u00b7 11 dicembre", "Tech \u00b7 11 dicembre", "AI \u00b7 11 dicembre", "News \u00b7 10 dicembre"]
+    body = _digest_body([_entry(20 + i, title) for i, title in enumerate(titles)])
+
+    def run():
+        config = _digest_config()
+        config["digest_id"] = 12
+        pu.save_json(TMP, config)
+        out = []
+        rss_news.print = lambda *a, **k: out.append(" ".join(str(x) for x in a))
+        made = []
+        real = rss_news._digest_text
+        rss_news._digest_text = lambda parts: made.append(1) or real(parts)
+        try:
+            check("none set: all", (rss_news.mf_topics(), out[-1]), ([], "Digests: all"))
+            check("set", (rss_news.mf_topics("News", " tech ", ""), out[-1]), (["News", "tech"], "Digests: News, tech"))
+            check("saved", pu.load_json(TMP).get("topics"), ["News", "tech"])
+            response = HttpResponse(200, body)
+            rss_news._http_module = lambda: ScriptedRequests([response])
+            check("two listed", rss_news.digests(show=False), 2)
+            check("those topics", [d["id"] for d in rss_news._DIGESTS], [20, 22])
+            check("their texts only", len(made), 2)
+            check("stopped after Tech", 0 < response.raw.pos < len(body), True)
+            rss_news.mf_topics("News", "Sport")
+            response = HttpResponse(200, body)
+            rss_news._http_module = lambda: ScriptedRequests([response])
+            check("one listed", rss_news.digests(show=False), 1)
+            check("the newest News only", [d["id"] for d in rss_news._DIGESTS], [20])
+            check("read to the end for Sport", response.raw.pos, len(body))
+            cats = HttpResponse(200, b'[{"id":12,"title":"Briefs"}]')
+            rss_news.mf_topics("Sport")
+            rss_news._http_module = lambda: ScriptedRequests([HttpResponse(200, body), cats, HttpResponse(200, body)])
+            check("none of them", (rss_news.digests(show=False), out[-1]), (None, "No digests of: Sport"))
+            check("all again", (rss_news.mf_topics(""), "topics" in pu.load_json(TMP)), ([], False))
+        finally:
+            rss_news._digest_text = real
+            del rss_news.print
 
     _with_miniflux(run, _digest_config())
 
