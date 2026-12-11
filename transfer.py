@@ -615,7 +615,7 @@ def _draw(url, pin, state):
 
 
 def _draw_log(state):
-    print("\x1b[11;1H", end="")
+    print("\x1b[12;1H", end="")
     for i in range(LOG_LINES):
         line = state["log"][i] if i < len(state["log"]) else ""
         print("\x1b[K " + _clip(line, DISPLAY_WIDTH - 2))
