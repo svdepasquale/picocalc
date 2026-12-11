@@ -1,8 +1,8 @@
 diff --git a/ports/rp2/rp2_flash.c b/ports/rp2/rp2_flash.c
-index 4d41d4573..18839931a 100644
+index d030b7886..228c9f05c 100644
 --- a/ports/rp2/rp2_flash.c
 +++ b/ports/rp2/rp2_flash.c
-@@ -115,14 +115,12 @@ bi_decl(bi_block_device(
+@@ -114,14 +114,12 @@ bi_decl(bi_block_device(
      BINARY_INFO_BLOCK_DEV_FLAG_PT_UNKNOWN));
  #endif
  
@@ -10,7 +10,7 @@ index 4d41d4573..18839931a 100644
 -// which means the multicore_lockout_victim_is_initialized returns true even after core1 is reset.
 +// PicoCalc: core1 may run C code that is not a MicroPython thread (the display
 +// driver's panel refresh), so the lockout follows the victim flag alone. The
-+// pico-sdk in use (2.1.1) clears that flag in multicore_reset_core1(), which
++// pico-sdk in use (2.3.0) clears that flag in multicore_reset_core1(), which
 +// fixes pico-sdk #2201, the reason upstream also required core1_entry.
  static bool use_multicore_lockout(void) {
 -    return multicore_lockout_victim_is_initialized(1 - get_core_num())

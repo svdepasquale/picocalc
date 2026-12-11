@@ -1,13 +1,14 @@
 #!/bin/sh
 # Build the PicoCalc's MicroPython firmware with the flash-write hang fixed.
 #
-# The base is the official ClockworkPi build the toolkit runs on
+# The base is the official ClockworkPi build the toolkit was written on
 # (Bin/MicroPython/micropython_pico2w.uf2 of 2025-10-30: MicroPython
 # v1.27.0-preview.370 = 4efc5e12b9, zenodante's PicoCalc-micropython-driver
-# fa8b24c, its Python modules frozen in), reproduced: built this way, all 541
-# frozen functions match that file byte for byte (checked 2026-10-12; the C
-# side differs in the build dates and newlib, 4.3.0 here against 4.4.0, with
-# the same GCC 13.2.1). Three patches, in tools/firmware/:
+# fa8b24c, its Python modules frozen in), moved on 2026-12-11 to MicroPython
+# v1.29.0 for its newer mbedTLS (TLS-client fixes) and pico-sdk (2.3.0), with
+# the same driver. On 4efc5e12b9 this script reproduced the official file:
+# all 541 frozen functions matched it byte for byte (checked 2026-10-12, GCC
+# 13.2.1 as there). Three patches, in tools/firmware/:
 #   driver-keyboard-no-reset.diff  ClockworkPi's own change, read back from
 #       that file's bytecode: PicoKeyboard no longer resets the keyboard MCU at
 #       start (from keyboard firmware 1.4 the reset restarts the whole
@@ -17,7 +18,7 @@
 #       core0 erases or programs the flash
 #   micropython-rp2_flash.diff  MicroPython locks core1 out whenever it is a
 #       victim; upstream also wants one of its own threads there (core1_entry),
-#       a workaround for pico-sdk #2201, which the pico-sdk it uses (2.1.1)
+#       a workaround for pico-sdk #2201, which the pico-sdk it uses (2.3.0)
 #       fixes in multicore_reset_core1()
 # Without the last two a flash write can hang the device (CLAUDE.md, flash
 # writes).
@@ -31,13 +32,14 @@
 # `machine.bootloader()` at the REPL (or BOOTSEL held while plugging in), then
 # copy the file to the RP2350 drive; the official UF2 goes back the same way.
 # The files on the flash stay: the filesystem keeps its place (the board's
-# default layout, as in the official build).
+# default layout, as in the official build: 2.5 MB from 1.5 MB in, the same
+# in v1.29.0) and the bytecode its version (mpy 6.3).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 patches="$here/firmware"
 work=${1:-$HOME/projects/picocalc-firmware}
-MP_COMMIT=4efc5e12b9
-DRIVER_COMMIT=fa8b24c3d
+MP_COMMIT=0fd6c573ea815774668bbb16b8e197c8822368b2  # v1.29.0
+DRIVER_COMMIT=fa8b24c3d7b4b1b6d621b46ceced787dce69f4c1
 BOARD=RPI_PICO2_W
 TOOLCHAIN=arm-gnu-toolchain-13.2.rel1-darwin-arm64-arm-none-eabi.tar.xz
 TOOLCHAIN_SHA256=39c44f8af42695b7b871df42e346c09fee670ea8dfc11f17083e296ea2b0d279
@@ -50,7 +52,7 @@ if [ ! -x toolchain/bin/arm-none-eabi-gcc ]; then
     # The pinned toolchain alone: an arm-none-eabi-gcc from elsewhere on PATH
     # (Homebrew's formula, a newer GCC) would build the C side with a compiler
     # this reproduction has never been checked against.
-    curl -sSL -o "$TOOLCHAIN" "https://developer.arm.com/-/media/Files/downloads/gnu/13.2.rel1/binrel/$TOOLCHAIN"
+    curl -fsSL -o "$TOOLCHAIN" "https://developer.arm.com/-/media/Files/downloads/gnu/13.2.rel1/binrel/$TOOLCHAIN"
     echo "$TOOLCHAIN_SHA256  $TOOLCHAIN" | shasum -a 256 -c -
     mkdir -p toolchain
     tar -xJf "$TOOLCHAIN" -C toolchain --strip-components 1
