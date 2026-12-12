@@ -337,31 +337,40 @@ def test_digest_topics():
         out = []
         rss_news.print = lambda *a, **k: out.append(" ".join(str(x) for x in a))
         made = []
-        real = rss_news._digest_text
-        rss_news._digest_text = lambda parts: made.append(1) or real(parts)
+        read = []
+        real = (rss_news._digest_text, rss_news._digest_item)
+        rss_news._digest_text = lambda parts: made.append(1) or real[0](parts)
+        rss_news._digest_item = lambda view, with_text=True, topics=None: read.append(1) or real[1](view, with_text, topics)
         try:
             check("none set: all", (rss_news.mf_topics(), out[-1]), ([], "Digests: all"))
             check("set", (rss_news.mf_topics("News", " tech ", ""), out[-1]), (["News", "tech"], "Digests: News, tech"))
             check("saved", pu.load_json(TMP).get("topics"), ["News", "tech"])
+            check("each once", (rss_news.mf_topics("News", "news", "Tech"), rss_news._mf_topics({"topics": ["News", " news ", "Tech"]})), (["News", "Tech"], ["news", "tech"]))
+            rss_news.mf_setup("https://feed.example", "k", "Briefs")
+            check("a new key keeps them", pu.load_json(TMP).get("topics"), ["News", "Tech"])
+            config = pu.load_json(TMP)
+            config["digest_id"] = 12
+            pu.save_json(TMP, config)
             response = HttpResponse(200, body)
             rss_news._http_module = lambda: ScriptedRequests([response])
             check("two listed", rss_news.digests(show=False), 2)
             check("those topics", [d["id"] for d in rss_news._DIGESTS], [20, 22])
             check("their texts only", len(made), 2)
-            check("stopped after Tech", 0 < response.raw.pos < len(body), True)
+            check("stopped after Tech, its third entry", (0 < response.raw.pos < len(body), len(read)), (True, 3))
             rss_news.mf_topics("News", "Sport")
             response = HttpResponse(200, body)
             rss_news._http_module = lambda: ScriptedRequests([response])
             check("one listed", rss_news.digests(show=False), 1)
             check("the newest News only", [d["id"] for d in rss_news._DIGESTS], [20])
             check("read to the end for Sport", response.raw.pos, len(body))
-            cats = HttpResponse(200, b'[{"id":12,"title":"Briefs"}]')
             rss_news.mf_topics("Sport")
-            rss_news._http_module = lambda: ScriptedRequests([HttpResponse(200, body), cats, HttpResponse(200, body)])
+            scripted = ScriptedRequests([HttpResponse(200, body)])
+            rss_news._http_module = lambda: scripted
             check("none of them", (rss_news.digests(show=False), out[-1]), (None, "No digests of: Sport"))
+            check("one read of the list, no category lookup", len(scripted.calls), 1)
             check("all again", (rss_news.mf_topics(""), "topics" in pu.load_json(TMP)), ([], False))
         finally:
-            rss_news._digest_text = real
+            rss_news._digest_text, rss_news._digest_item = real
             del rss_news.print
 
     _with_miniflux(run, _digest_config())

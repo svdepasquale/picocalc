@@ -33,7 +33,7 @@ MAX_SUMMARY_CHARS = 480
 DEFAULT_PREVIEW_CHARS = 110
 DEFAULT_ITEMS_PER_FEED = 2
 MAX_FEEDS = 12
-MODULE_VERSION = "2026-12-11.2"
+MODULE_VERSION = "2026-12-12.1"
 
 DEFAULT_FEEDS = [
     {"name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
@@ -844,6 +844,11 @@ def mf_setup(url, token, digest=None):
         print("Need http(s) URL and API key.")
         return False
     config = {"url": base, "token": key}
+    old = load_json(MF_CONFIG_FILE)
+    if isinstance(old, dict):
+        for name in ("topics", "digests"):  # a new key keeps mf_topics() and the count
+            if name in old:
+                config[name] = old[name]
     if digest:
         config["digest"] = str(digest).strip()
     if not save_json(MF_CONFIG_FILE, config):
@@ -870,7 +875,11 @@ def mf_topics(*names):
     if config is None:
         return None
     if names:
-        topics = [str(n).strip() for n in names if str(n).strip()]
+        topics = []
+        for n in names:
+            text = str(n).strip()
+            if text and text.lower() not in [t.lower() for t in topics]:
+                topics.append(text)
         if topics:
             config["topics"] = topics
         else:
@@ -1357,17 +1366,22 @@ def _mf_category(config, requests, fresh=False):
 
 
 def _mf_topics(config):
-    # mf_topics()' list, lower case: [] for every digest
+    # mf_topics()' list, lower case, each once: [] for every digest
     topics = config.get("topics")
     if not isinstance(topics, list):
         return []
-    return [str(t).strip().lower() for t in topics if str(t).strip()]
+    out = []
+    for topic in topics:
+        low = str(topic).strip().lower()
+        if low and low not in out:
+            out.append(low)
+    return out
 
 
 def _mf_digests(config, requests, cat):
-    # (status, digests) of the category's newest entries; with mf_topics()
-    # set, the newest of each of those topics, and the reading stops once
-    # it has them all
+    # (status, digests, entries read) of the category's newest entries; with
+    # mf_topics() set, the newest of each of those topics, and the reading
+    # stops once it has them all
     try:
         limit = max(1, min(20, int(config.get("digests", MF_DIGESTS))))
     except (TypeError, ValueError):
@@ -1377,6 +1391,7 @@ def _mf_digests(config, requests, cat):
     path = "/v1/entries?category_id={}&order=published_at&direction=desc&limit={}".format(cat, limit)
     items = []
     lean = [False]
+    seen = [0]
     buf = _buffer(MF_ENTRY_BYTES)  # a MemoryError here comes before any request
     response = None
 
@@ -1385,6 +1400,7 @@ def _mf_digests(config, requests, cat):
         # on a heap left with holes a 10 KB one failed with 247 KB free
         # (unix port, 2026-12-11). Nine calls in a load of seconds.
         gc.collect()
+        seen[0] += 1
         item = None
         if not lean[0]:
             try:
@@ -1417,7 +1433,7 @@ def _mf_digests(config, requests, cat):
         _close(response)
     del buf
     gc.collect()
-    return status, items
+    return status, items, seen[0]
 
 
 def _load_digests():
@@ -1440,16 +1456,18 @@ def _load_digests():
             cat = _mf_category(config, requests, fresh)
             if cat is None:
                 return False
-            status, items = _mf_digests(config, requests, cat)
+            status, items, seen = _mf_digests(config, requests, cat)
             if status == 401:
                 print("Miniflux: bad API key (not retrying).")
                 return False
             if status != 200:
                 print("HTTP:", status)
                 return False
-            if items or fresh or not config.get("digest_id"):
+            if seen or fresh or not config.get("digest_id"):
                 break
-            fresh = True  # none under the kept id: the category may be new
+            # no entry at all under the kept id: the category may be new (a
+            # list with none of mf_topics()' is no sign of that)
+            fresh = True
     except MemoryError:
         print("Out of memory.")
         return False

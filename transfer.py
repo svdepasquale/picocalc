@@ -27,7 +27,7 @@ except ImportError:
     import json
 
 
-MODULE_VERSION = "2026-12-11.1"
+MODULE_VERSION = "2026-12-12.1"
 PORT = 80
 SD_ROOT = "/sd"
 MAX_UPLOAD = 64 * 1024 * 1024
@@ -43,7 +43,12 @@ ACCEPT_WAIT = 0.25  # seconds per accept(): q/Esc is read in between
 MAX_STRIKES = 10  # wrong PINs before an address is locked out
 MAX_CLIENTS = 32  # addresses remembered: a new one past them is refused
 ASK_MS = 60000  # a question on the PicoCalc waits this long for a key
+# A key answers only after this long without one: those typed before the
+# question, or a y held through two of them (it comes again every 100 ms
+# after 300), answer nothing. q/Esc act at once.
+ASK_QUIET_MS = 500
 MAX_DRAIN = 65536  # a refused body read up to this, so the client sees why
+DRAIN_MS = 3000  # and within this in all: a trickled one held the server for days
 _ALLOWED = -1  # state["clients"]: allowed on the PicoCalc
 _REFUSED = -2  # refused there, or MAX_STRIKES wrong PINs
 SD_FAST = 8000000  # SPI clock while serving: 214 KB/s measured, 89 KB/s at the default
@@ -226,8 +231,9 @@ def _timed_out(error):
 class _Client:
     # The accepted socket, read and written in short waits: q/Esc acts (and
     # closes the server) while a client is connected, a request head must
-    # arrive within HEAD_MS and no transfer may stall IDLE_MS. A client that
-    # trickled bytes kept the server, and the keys, for hours.
+    # arrive within HEAD_MS (a refused body within DRAIN_MS) and no transfer
+    # may stall IDLE_MS. A client that trickled bytes kept the server, and
+    # the keys, for hours.
     # Non-blocking, with poll() for the waits: readinto() then fills the
     # caller's buffer with what has come, no allocation per TCP segment (recv()
     # halved the upload speed, 292 -> 142 KB/s measured).
@@ -235,7 +241,7 @@ class _Client:
         self.sock = sock
         self.state = state
         self.pending = b""
-        self.head_by = _ticks_add(_ticks_ms(), HEAD_MS)
+        self.by = _ticks_add(_ticks_ms(), HEAD_MS)  # reads done by then (None: no limit)
         sock.setblocking(False)
         try:
             import select
@@ -252,18 +258,22 @@ class _Client:
             self.poller.modify(self.sock, self.events[1 if writing else 0])
             self.poller.poll(int(WAIT * 1000))
 
+    def _late(self):
+        if self.by is not None and _ticks_diff(_ticks_ms(), self.by) > 0:
+            raise OSError("request too slow")
+
     def _wait(self, since):
         if self.state["abort"]():
             self.state["stop"] = ""
             raise OSError("stopped")
-        now = _ticks_ms()
-        if self.head_by is not None and _ticks_diff(now, self.head_by) > 0:
-            raise OSError("request too slow")
-        if _ticks_diff(now, since) > IDLE_MS:
+        self._late()
+        if _ticks_diff(_ticks_ms(), since) > IDLE_MS:
             raise OSError("client too slow")
 
     def _read(self, view):
-        # what has come, into view; 0 when the client closed
+        # what has come, into view; 0 when the client closed. The deadline
+        # at every read: bytes that always keep coming never reach _wait.
+        self._late()
         since = _ticks_ms()
         while True:
             try:
@@ -278,7 +288,12 @@ class _Client:
             self._wait(since)
 
     def head_done(self):
-        self.head_by = None
+        self.by = None
+
+    def read_by(self, ms):
+        # what is read from now on comes within ms in all (each read alone
+        # may wait IDLE_MS)
+        self.by = _ticks_add(_ticks_ms(), ms)
 
     def readline(self, limit):
         while True:
@@ -441,6 +456,9 @@ def handle(conn, state):
     if folder is None:
         return _error(conn, 404, "no such folder")
     name = args.get("name")
+    if isinstance(name, str):
+        # what FAT saves: "x.py" and 40 spaces is x.py, and so it is asked
+        name = name.rstrip(". ")
     if path == "/api/ls" and method == "GET":
         try:
             listing = _listing(state["root"], folder, args.get("dir", ""))
@@ -484,13 +502,16 @@ def is_code(name):
 
 
 def _refuse(conn, state, headers, status, text):
-    # An error answer after reading the body (up to MAX_DRAIN): with it left
-    # unread the connection is reset, and the browser shows only that.
+    # An error answer after reading the body (up to MAX_DRAIN, within
+    # DRAIN_MS in all): with it left unread the connection is reset, and the
+    # browser shows only that.
     try:
         left = int(headers.get("content-length", "0"))
     except ValueError:
         left = 0
     if 0 < left <= MAX_DRAIN:
+        if hasattr(conn, "read_by"):
+            conn.read_by(DRAIN_MS)
         view = memoryview(state["buf"])
         try:
             while left > 0:
@@ -498,8 +519,10 @@ def _refuse(conn, state, headers, status, text):
                 if not n:
                     break
                 left -= n
-        except OSError:
+        except OSError:  # too slow, or gone: answered all the same
             pass
+        if hasattr(conn, "head_done"):
+            conn.head_done()
     return _error(conn, status, text)
 
 
@@ -635,6 +658,29 @@ def _quit_pressed():
     return _poll_key() in _QUIT
 
 
+def _answer(state, question):
+    # The PicoCalc's answer: True for y, False for another key (q/Esc also
+    # close the server), None when none came within ASK_MS. A key counts
+    # only after ASK_QUIET_MS without one (see there).
+    _screen_on()
+    _activity()
+    _log(state, question + " y/n")
+    _draw_log(state)
+    start = last = _ticks_ms()
+    while True:
+        left = ASK_MS - _ticks_diff(_ticks_ms(), start)
+        key = _read_key(left) if left > 0 else None
+        if key is None:
+            return None
+        if key in _QUIT:
+            state["stop"] = ""
+            return False
+        now = _ticks_ms()
+        if _ticks_diff(now, last) >= ASK_QUIET_MS:
+            return key in ("y", "Y")
+        last = now  # typed before the question, or still held
+
+
 def serve(port=PORT, root=SD_ROOT):
     """The server, until q/Esc."""
     import socket
@@ -655,19 +701,6 @@ def serve(port=PORT, root=SD_ROOT):
     state = {"pin": new_pin(), "root": root, "clients": {}, "peer": "", "log": [], "buf": bytearray(CHUNK), "stop": None, "dirty": False}
     polled = [_ticks_ms()]
 
-    def confirm(question):
-        # y on the PicoCalc: True; another key False (q/Esc also closes the
-        # server); None when none came within ASK_MS
-        _screen_on()
-        _activity()
-        _log(state, question + " y/n")
-        _draw_log(state)
-        key = _read_key(ASK_MS)
-        if key in _QUIT:
-            state["stop"] = ""
-        return None if key is None else key in ("y", "Y")
-
-
     def abort():
         # during a transfer: q/Esc, at most every 250 ms (an I2C read each)
         now = _ticks_ms()
@@ -677,7 +710,7 @@ def serve(port=PORT, root=SD_ROOT):
         return _quit_pressed()
 
     state["abort"] = abort
-    state["confirm"] = confirm
+    state["confirm"] = lambda question: _answer(state, question)
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     _sd(SD_FAST)
     try:

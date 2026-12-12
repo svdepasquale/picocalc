@@ -96,7 +96,7 @@ All `.py` files **must** stay in the root directory — MicroPython on the Pico 
 | `space.py` | Space Raid, a side-scrolling shooter after the Nokia's Space Impact | No | Yes (display, palette) |
 | `settings.py` | Settings: lights, dim/screen-off delays, Wi-Fi at start and in standby, switching off | No | Yes (keyboard MCU) |
 | `cal.py` | Month calendar, ISO weeks, Italian holidays | No | No |
-| `transfer.py` | Wi-Fi file transfer between a browser and the SD card (the only network listener): a PIN, then a `y` on the PicoCalc for each new computer and each code upload (the PIN goes in clear: plain HTTP, and a page on plain HTTP has no WebCrypto to hash it) | Yes | Yes (SD) |
+| `transfer.py` | Wi-Fi file transfer between a browser and the SD card (the only network listener): a PIN, then a `y` on the PicoCalc for each new computer and each code upload, counted only after 0.5 s without a key (a held key comes again every 100 ms after 300: one held `y` answered two questions in a row); the PIN goes in clear: plain HTTP, and a page on plain HTTP has no WebCrypto to hash it | Yes | Yes (SD) |
 | `pico_net.py` | HTTP/1.0 client: TLS verified where a credential goes, safe redirects, capped bodies | Yes | No |
 
 `sd/apps/hello.py` is SD card content (a sample app), not a module: it goes to `/sd/apps/` on the card.
@@ -140,7 +140,7 @@ These files are stored on the Pico's flash filesystem, not in the repo:
 - `/clock_config.json` — UTC offset, EU DST flag
 - `/notes_data.json` — saved notes/todo items
 - `/weather_config.json` — location (lat, lon, name)
-- `/miniflux_config.json` — Miniflux URL + API key (optional); `digest` (a category title: News opens on its entries), `digest_id` (looked up once), `digests` (how many, 9), `topics` (`mf_topics()`: only the digests whose title starts with one of them, the newest of each; the entry list is read only until each is found)
+- `/miniflux_config.json` — Miniflux URL + API key (optional); `digest` (a category title: News opens on its entries), `digest_id` (looked up once), `digests` (how many, 9), `topics` (`mf_topics()`: only the digests whose title starts with one of them, the newest of each; the entry list is read only until each is found; `mf_setup()` with a new key keeps it and `digests`)
 - `/sd/games.json` — the games' best scores, `sound` and `nokia` switches (`/games.json` on flash when there is no card, written only when a game is left, and merged into the card's file once a card is in; Snake's old `/snake.json` is read once, never written)
 - `/settings.json` — brightness, keyboard light, `dim_s`, `sleep_s`, `wifi_sleep`, `autoconnect`, `wifi_last` (the network joined last, tried first)
 

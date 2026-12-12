@@ -228,10 +228,13 @@ def test_uploads():
     fresh_card()
     state = new_state()
     pin = "X-PIN: 123456\r\n"
+    asked = []
+    state["confirm"] = lambda question: asked.append(question) or True
+    state["clients"][state["peer"]] = transfer._ALLOWED  # only code is asked
     try:
         data = b"0123456789" * 300
         head = "PUT /api/put?dir=music&name=new.bin HTTP/1.1\r\n{}Content-Length: {}\r\n\r\n".format(pin, len(data))
-        check("saved", ask(state, head, data)[0], 200)
+        check("saved, not asked", (ask(state, head, data)[0], asked), (200, []))
         with open(ROOT + "/music/new.bin", "rb") as f:
             check("same bytes", f.read(), data)
         head = "PUT /api/put?dir=music&name=new.bin HTTP/1.1\r\n{}Content-Length: 3\r\n\r\n".format(pin)
@@ -259,11 +262,14 @@ def test_uploads():
         client = FakeClient(code.encode() + b"print")
         check("code refused on the PicoCalc", transfer.handle(client, state), 403)
         check("its body read: the browser sees why", client.pos, len(client.data))
-        check("asked with its name", asked, ["Save code music/X.PY.?"])
+        check("asked with the name FAT saves", asked, ["Save code music/X.PY?"])
         check("not saved", [n for n in os.listdir(ROOT + "/music") if n.upper().startswith("X.PY")], [])
-        state["confirm"] = lambda question: True
+        state["confirm"] = lambda question: asked.append(question) or True
         check("code allowed", ask(state, code.replace("X.PY.", "ok.mpy"), b"print")[0], 200)
+        check(".mpy asked", asked[1:], ["Save code music/ok.mpy?"])
         state["confirm"] = lambda question: asked.append(question) or False
+        ask(state, code.replace("X.PY.", "sp.py" + "%20" * 40), b"print")
+        check("trailing spaces: asked as saved", asked[-1], "Save code music/sp.py?")
         name = "a" * 60 + ".py"
         ask(state, code.replace("X.PY.", name), b"print")
         check("a long name: its end shown", asked[-1], "Save code .." + name[-28:] + "?")
@@ -334,8 +340,77 @@ def test_client_waits_and_deadlines():
         except OSError as error:
             got = str(error)
         check("q while a client waits", (got, state["stop"]), ("stopped", ""))
+        state = new_state()
+        head = b"PUT /api/put?dir=&name=a.bin HTTP/1.1\r\nX-PIN: 000000\r\nContent-Length: 65536\r\n\r\n"
+        sock = TrickleSocket(head, clock)
+        clock[0] = 0
+        got = transfer.handle(transfer._Client(sock, state), state)
+        check("a body trickled to a refusal: answered in time", (got, clock[0] <= transfer.DRAIN_MS + 1000, b"wrong PIN" in sock.sent), (401, True, True))
+        sock = SlowSocket([head.replace(b"65536", b"3000"), b"x" * 3000])
+        got = transfer.handle(transfer._Client(sock, state), state)
+        check("one that comes at once is read whole", (got, sock.pieces), (401, []))
     finally:
         transfer._ticks_ms = saved
+
+
+class TrickleSocket(SlowSocket):
+    # the head at once, then a byte a second of the fake clock, for ever
+    def __init__(self, head, clock):
+        SlowSocket.__init__(self, [head])
+        self.clock = clock
+
+    def readinto(self, view):
+        if self.pieces:
+            return SlowSocket.readinto(self, view)
+        self.clock[0] += 1000
+        view[0] = 0x78
+        return 1
+
+
+def test_questions_on_the_picocalc():
+    fresh_card()
+    state = new_state()
+    clock = [0]
+    keys = []  # (when, key) from the PicoCalc's keyboard
+
+    def read_key(timeout):
+        if not keys or keys[0][0] > clock[0] + timeout:
+            clock[0] += timeout
+            return None
+        when, key = keys.pop(0)
+        clock[0] = max(clock[0], when)
+        return key
+
+    def answer(script):
+        clock[0] = 0
+        keys[:] = script
+        return transfer._answer(state, "Allow 10.0.0.9?")
+
+    saved = (transfer._ticks_ms, transfer._read_key, transfer._screen_on, transfer._activity)
+    transfer._ticks_ms = lambda: clock[0]
+    transfer._read_key = read_key
+    transfer._screen_on = transfer._activity = lambda: None
+    transfer.print = lambda *a, **k: None
+    try:
+        check("y after a pause", answer([(1500, "y")]), True)
+        check("another key: no", answer([(800, "n")]), False)
+        check("keys typed before answer nothing", (answer([(0, "y"), (0, "y")]), clock[0]), (None, transfer.ASK_MS))
+        check("a key after them, past the pause, does", answer([(0, "n"), (900, "y")]), True)
+        check("q at once", (answer([(0, "y"), (40, "q")]), state["stop"]), (False, ""))
+        state["stop"] = None
+        # a y held through two questions: pressed at 1000, again at 1300, 1400
+        clock[0] = 0
+        keys[:] = [(1000, "y"), (1300, "y"), (1400, "y")]
+        state["confirm"] = lambda question: transfer._answer(state, question)
+        state["peer"] = "10.0.0.9"
+        code = "PUT /api/put?dir=music&name=held.py HTTP/1.1\r\nX-PIN: 123456\r\nContent-Length: 5\r\n\r\n"
+        got = ask(state, code, b"print")
+        check("a held y answers one question, not two", (got[0], b"not saved" in got[1], state["clients"]["10.0.0.9"]), (403, True, transfer._ALLOWED))
+        check("the code not saved", "held.py" in os.listdir(ROOT + "/music"), False)
+    finally:
+        transfer._ticks_ms, transfer._read_key, transfer._screen_on, transfer._activity = saved
+        del transfer.print
+        rm_tree(ROOT)
 
 
 run(globals())
