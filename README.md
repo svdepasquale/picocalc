@@ -350,7 +350,7 @@ RSS command list:
 
 ### Miniflux
 Read the unread entries of your own Miniflux in the same viewer:
-- `n.mf_setup('https://feed.example.com', 'API-KEY')` → save server + key
+- `n.mf_setup('https://feed.example.com', 'API-KEY')` → save server + key (run again with a new key, `mf_topics()` and the digest count stay)
 - `n.mf()` → fetch the 3 newest unread entries, then `n.view(1)`
 - `n.mf_done()` → mark the fetched entries as read on the server
 
@@ -751,10 +751,13 @@ time, needed by every request but the page itself, and 10 wrong ones lock
 that computer out (the others go on). The PIN travels in clear (plain
 HTTP: whoever can read the network's traffic sees it), so it is not
 enough alone: what it unlocks for a new computer, and any code upload,
-waits for a `y` on the PicoCalc. The SD card only (the card's root and the
+waits for a `y` on the PicoCalc, pressed after half a second without a
+key: one typed before the question, or held down through two, answers
+nothing. The SD card only (the card's root and the
 folders directly in it), plain file names; uploads up to 64 MB land in a `.part` file that is
 renamed only once complete and removed if anything goes wrong; a client
-has 10 seconds for a request and may not stall a transfer for longer.
+has 10 seconds for a request (3 for the rest of one that is refused) and
+may not stall a transfer for longer.
 
 ## Settings, power and the screen
 `o` in the launcher, or `import settings; settings.show()`. ↑/↓ choose,

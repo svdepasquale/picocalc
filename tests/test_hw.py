@@ -119,6 +119,7 @@ def test_synth_i2s_pins():
     synth.print = lambda *args, **kw: out.append(" ".join(str(a) for a in args))
     try:
         synth._i2s_pins = None
+        check("only GP28 free on a PicoCalc", [p for p in range(30) if p not in synth._BUSY_PINS], [28])
         check("no pins at first", (synth._init_audio(), out[-1]), (None, "No I2S pins: set_i2s(sck, sd)"))
         refused = "not free on the PicoCalc (only GP28 is)."
         check("the SD card's clock refused", (synth.set_i2s(16, 28), out[-1]), (None, "GP16: " + refused))
