@@ -50,14 +50,17 @@ def glyphs(fb, codes, font, q):
     # bigger. q (int32): x, y, colour, background (-1: none), width, height,
     # first code, how many glyphs the font has, scale, how many codes. What
     # would fall outside the 320x320 screen is not drawn; a code the font
-    # lacks is a space (an empty cell where it has none).
+    # lacks is a space (an empty cell where it has none). x, y and background
+    # can be negative: a 64-bit port (the x64 host tests) reads them without
+    # their sign, which the masks give back.
     p = ptr8(fb)
     s = ptr8(codes)
     f = ptr8(font)
     a = ptr32(q)
-    x = a[0]
+    x = ((a[0] + 4096) & 0xFFFF) - 4096
+    top = ((a[1] + 4096) & 0xFFFF) - 4096
     fg = a[2]
-    bg = a[3]
+    bg = ((a[3] + 1) & 0xFF) - 1
     w = a[4]
     h = a[5]
     size = a[8]
@@ -71,7 +74,7 @@ def glyphs(fb, codes, font, q):
             c = 32 - a[6]
         if c >= 0 and c < a[7] and x >= 0 and x + wide <= 320:
             g = c * h * line
-            y = a[1]
+            y = top
             j = 0
             while j < h:
                 k = 0
