@@ -18,7 +18,7 @@ HTTP_TIMEOUT = 15
 USER_AGENT = "PicoCalc"
 CLOCK_CONFIG_FILE = "clock_config.json"
 MIN_SYNCED_YEAR = 2024
-MODULE_VERSION = "2026-12-11.1"
+MODULE_VERSION = "2026-12-16.1"
 
 _QUIT_KEYS = ("q", "Q", "esc", "eof")
 _ESC_WAIT_MS = 30
@@ -37,12 +37,10 @@ def _terminal():
 
 
 # gfx's screen console, which draws what apps print while the launcher runs:
-# a 12-pixel title row, then rows of 10 pixels, 53 columns.
-CON_COLS = 53
-CON_TITLE_H = 12
-CON_ROW_H = 10
-CON_ROW_TOP = CON_TITLE_H + 2  # y of row 2
-CON_ROWS = 1 + (320 - CON_ROW_TOP) // CON_ROW_H  # 31
+# rows of 12 pixels, 52 columns.
+CON_COLS = 52
+CON_ROW_H = 12
+CON_ROWS = 320 // CON_ROW_H  # 26
 
 DISPLAY_WIDTH = 32
 PAGE_LINES = 8
@@ -432,6 +430,17 @@ def _fix_screenshot():
 _fix_screenshot()
 
 
+def drawn():
+    """gfx while it has the screen (the launcher's session), else None: an app
+    draws its own screen then, and prints at the REPL."""
+    con = _CONSOLE[0]
+    if con is None or not con.ready():
+        return None
+    import gfx
+
+    return gfx
+
+
 # ── look ────────────────────────────────────────
 # 16-colour palette of the PicoCalc terminal (vt100 LUT) through SGR 38;5;n.
 BLACK, RED, GREEN, YELLOW, BLUE, MAGENTA, CYAN, WHITE = 0, 1, 2, 3, 4, 5, 6, 7
@@ -463,6 +472,17 @@ def key_bar(pairs):
     print("  ".join(paint(key, BYELLOW) + " " + label for key, label in pairs))
 
 
+def footer(*rows):
+    """The keys of a screen, a row of key_bar() pairs or more: at the bottom
+    of the screen while gfx draws it, else under what is printed."""
+    con = _CONSOLE[0]
+    if con is not None and con.footer(rows):
+        return
+    print(paint("\u2500" * DISPLAY_WIDTH, GREY))
+    for row in rows:
+        key_bar(row)
+
+
 STATUS_TTL_MS = 20000
 _STATUS = [None, 0, False, None]  # read at, UTC offset, Wi-Fi up, battery
 
@@ -489,25 +509,30 @@ def status_version():
     return _STATUS_VER[0]
 
 
-def status_text():
-    # "12:34  WiFi  Bat 87%": time once the clock is set, Wi-Fi, battery ("+"
-    # while charging). Offset,
-    # Wi-Fi and battery (16 ms + I2C) are re-read every STATUS_TTL_MS only:
-    # viewers draw the title bar on every key.
+def status_parts():
+    """(time, Wi-Fi up, battery, mark) for a title bar: the time "" until the
+    clock is set, the battery (percent, charging) or None. Offset, Wi-Fi and
+    battery (16 ms + I2C) are re-read every STATUS_TTL_MS only: viewers draw
+    the title bar on every key."""
     now = ticks_ms()
     if _STATUS[0] is None or ticks_diff(now, _STATUS[0]) > STATUS_TTL_MS:
         _STATUS[0] = now
         _STATUS[1] = utc_offset_hours()
         _STATUS[2] = wifi_connected()
         _STATUS[3] = battery()
-    parts = [_EXTRA[0]] if _EXTRA[0] else []
+    clock = ""
     if clock_synced():
         t = local_time(_STATUS[1])
-        parts.append("{:02d}:{:02d}".format(t[3], t[4]))
-    if _STATUS[2]:
-        parts.append("WiFi")
-    if _STATUS[3] is not None:
-        parts.append("Bat {}%{}".format(_STATUS[3][0], "+" if _STATUS[3][1] else ""))
+        clock = "{:02d}:{:02d}".format(t[3], t[4])
+    return clock, _STATUS[2], _STATUS[3], _EXTRA[0]
+
+
+def status_text():
+    # "12:34  WiFi  Bat 87%", "+" while charging
+    clock, wifi, level, extra = status_parts()
+    parts = [part for part in (extra, clock, "WiFi" if wifi else "") if part]
+    if level is not None:
+        parts.append("Bat {}%{}".format(level[0], "+" if level[1] else ""))
     return "  ".join(parts)
 
 
@@ -586,10 +611,25 @@ def title_bar(title, status=True):
     return paint(line, BWHITE, BLUE)
 
 
-def screen_header(title, status=True):
+def screen_header(title, status=True, note=""):
+    """A clean screen with its title; what is printed next goes under it.
+    note: a counter or a mode after the title."""
+    con = _CONSOLE[0]
+    if con is not None and con.header(title, status, note):
+        return
     clear_screen()
-    print(title_bar(title, status))
+    print(title_bar(title + "  " + note if note else title, status))
     print("")
+
+
+def update_header(title, status=True, note=""):
+    """Draw the title again (its time, a counter), the rest untouched."""
+    if _CONSOLE[0] is not None:
+        import gfx
+
+        gfx.header(title, status, note)
+        return
+    print("\x1b7\x1b[1;1H" + title_bar(title + "  " + note if note else title, status) + "\x1b8", end="")
 
 
 def paged_print(text, page_lines=PAGE_LINES):
@@ -623,6 +663,18 @@ def preview_print(text, width=DISPLAY_WIDTH, max_lines=PAGE_LINES, fg=None):
     return len(lines)
 
 
+_MORE = (("any key", "more"), ("q", "stop"))
+
+
+def headline(text, max_lines=3, fg=BWHITE):
+    """A title in the text: in the 8x16 font while gfx draws, else a coloured
+    line or more."""
+    con = _CONSOLE[0]
+    if con is not None and con.headline(preview_lines(text, 38, max_lines), fg):
+        return
+    preview_print(text, max_lines=max_lines, fg=fg)
+
+
 def paged_lines(lines, page_lines=PAGE_LINES):
     if not lines:
         print("(empty)")
@@ -630,14 +682,18 @@ def paged_lines(lines, page_lines=PAGE_LINES):
 
     count = 0
     total = len(lines)
+    con = _CONSOLE[0]
+    keys = con.keys if con is not None and total > page_lines else None
     for index, line in enumerate(lines):
         print(line)
         count += 1
         if count >= page_lines and index < total - 1:
-            if wait_key(paint("-- more --", GREY) + "  " + paint("q", BYELLOW) + " stop") in _QUIT_KEYS:
+            if wait_key(paint("-- more --", GREY) + "  " + paint("q", BYELLOW) + " stop", _MORE) in _QUIT_KEYS:
                 print("(stopped)")
                 break
             count = 0
+    if keys is not None:
+        con.footer(keys)  # the app's, where the pager's were
     return total
 
 
@@ -837,17 +893,43 @@ def poll_key():
     return read_key(0)
 
 
-def wait_key(prompt=None):
-    # One-line prompt; erases itself after the key.
-    if prompt is None:
-        prompt = paint("-- any key --", GREY)
-    print(prompt, end="")
+def wait_key(prompt=None, keys=(("any key", "back"),)):
+    # One-line prompt; erases itself after the key. Without a prompt of the
+    # caller's (or with its keys) the footer shows it while gfx draws.
+    con = _CONSOLE[0]
+    rows = (keys,)
+    if keys is _MORE and con is not None and con.keys:
+        rows += ((),) * (len(con.keys) - 1)  # as high as the app's, which come back
+    drawn = con is not None and (prompt is None or keys is _MORE) and con.footer(rows)
+    if not drawn:
+        print(paint("-- any key --", GREY) if prompt is None else prompt, end="")
     try:
         key = read_key()
     except KeyboardInterrupt:
         key = "esc"
-    print("\r\x1b[K", end="")
+    if not drawn:
+        print("\r\x1b[K", end="")
     return key
+
+
+def confirm(question, detail=""):
+    """Ask for a y in a box (or on a printed line): True for y, False for any
+    other key."""
+    con = _CONSOLE[0]
+    if con is not None:
+        import gfx
+
+        lines = [(question, BWHITE)]
+        if detail:
+            lines.append((detail, GREY))
+        gfx.box(lines, (("y", "yes"), ("n", "no")), BYELLOW)
+    else:
+        print(question + (" " + detail if detail else "") + " y/n")
+    try:
+        key = read_key()
+    except KeyboardInterrupt:  # Ctrl+C cancels, as n does
+        key = "esc"
+    return key in ("y", "Y")
 
 
 def read_line(prompt="", mask=None, max_len=120):
@@ -899,10 +981,16 @@ def _read_digits(first):
 _PICK_TOP = 3  # screen row of the first list row (title bar, blank line)
 
 
+def hint_text(hint):
+    """A list hint as text: a value drawn as a slider or a switch carries its
+    words last."""
+    return hint[-1] if type(hint) is tuple else hint
+
+
 def _pick_row(labels, hints, i, selected):
     num = str(i + 1) if i < 9 else " "
     text = " {} {:<{}}{}".format(
-        num, clip(labels[i], DISPLAY_WIDTH - 16), DISPLAY_WIDTH - 15, clip(hints[i], 12)
+        num, clip(labels[i], DISPLAY_WIDTH - 16), DISPLAY_WIDTH - 15, clip(hint_text(hints[i]), 12)
     )
     if selected:
         return paint("{:<{}}".format(text, DISPLAY_WIDTH)[:DISPLAY_WIDTH], BLACK, BCYAN)
@@ -913,11 +1001,83 @@ def _pick_title(title, pos, count):
     return "{}  {}/{}".format(title, pos + 1, count) if count else title
 
 
-def pick(title, labels, hints=None, footer=None, pos=0):
+def _move_pick(key, pos, count):
+    # The row after a key that moves the highlight, or None for another key.
+    if not count:
+        return 0 if key in ("up", "down", "j", "k") else None
+    if key in ("down", "j"):
+        return min(pos + 1, count - 1)
+    if key in ("up", "k"):
+        return max(pos - 1, 0)
+    if key in ("home", "end"):
+        return 0 if key == "home" else count - 1
+    if key == "pgdn":
+        return min(pos + PAGE_LINES - 6, count - 1)
+    if key == "pgup":
+        return max(pos - PAGE_LINES + 6, 0)
+    return None
+
+
+def _pick_drawn(title, labels, hints, footer, pos, marks):
+    # pick() drawn by gfx: rows of 18 pixels, sliders and switches.
+    import gfx
+
+    count = len(labels)
+    con = _CONSOLE[0]
+    place = "{}/{}"
+    con.header(title, True, place.format(pos + 1, count) if count else "")
+    con.footer(footer)
+    rows = gfx.LIST_ROWS if len(footer) == 1 else gfx.LIST_ROWS - 1
+    if not count:
+        gfx.message(("Nothing here",), GREY)
+    top = None
+
+    def row(i):
+        gfx.list_row(
+            gfx.LIST_Y + (i - top) * gfx.LIST_ROW,
+            labels[i],
+            hints[i],
+            str(i + 1) if i < 9 else "",
+            i == pos,
+            marks[i] if marks else None,
+        )
+
+    while True:
+        if count and (top is None or not top <= pos < top + rows):
+            top = max(0, min(pos - rows // 2, count - rows))
+            for i in range(top, min(top + rows, count)):
+                row(i)
+            gfx.scroll_mark(top, rows, count)
+        # the caller's prompts go under the list, or over its last rows
+        con._goto(min(con.bottom - 1, 4 + min(rows, count) * gfx.LIST_ROW // CON_ROW_H))
+        con.col = 1
+        try:
+            key = read_key()
+        except KeyboardInterrupt:
+            return "esc", (pos if count else None)
+        new = _move_pick(key, pos, count)
+        if new is None:
+            if key and len(key) == 1 and "1" <= key <= "9":
+                if int(key) <= count:
+                    return "enter", int(key) - 1
+                continue
+            return key, (pos if count else None)
+        if new != pos:
+            old = pos
+            pos = new
+            gfx.header(title, True, place.format(pos + 1, count))
+            if top <= pos < top + rows:
+                row(old)
+                row(pos)
+
+
+def pick(title, labels, hints=None, footer=None, pos=0, marks=None):
     """List screen: arrows (or j/k) move the highlight, 1-9 picks that row.
     Returns (key, index) for any other key ("enter" for a digit), index None
     when the list is empty. The caller acts on the key. Long lists scroll.
-    footer: key_bar pairs, or a tuple of such rows."""
+    hints: a text, ("bar", 0-1, text) or ("switch", on, text) per row.
+    footer: key_bar pairs, or a tuple of such rows. marks: (icons.S_..., a
+    colour) per row, drawn by gfx only."""
     count = len(labels)
     hints = hints or [""] * count
     footer = footer or (("\u2191\u2193", "choose"), ("Enter", "open"), ("q", "back"))
@@ -925,6 +1085,8 @@ def pick(title, labels, hints=None, footer=None, pos=0):
         footer = (footer,)
     rows = max(3, PAGE_LINES - 4)
     pos = max(0, min(pos, count - 1))
+    if _CONSOLE[0] is not None and _CONSOLE[0].ready():
+        return _pick_drawn(title, labels, hints, footer, pos, marks)
     top = None
     end_row = 1
     while True:
@@ -944,10 +1106,9 @@ def pick(title, labels, hints=None, footer=None, pos=0):
         except KeyboardInterrupt:
             return "esc", (pos if count else None)
         old = pos
-        if key in ("down", "j"):
-            pos = min(pos + 1, count - 1) if count else 0
-        elif key in ("up", "k"):
-            pos = max(pos - 1, 0)
+        new = _move_pick(key, pos, count)
+        if new is not None:
+            pos = new
         elif key and len(key) == 1 and "1" <= key <= "9":
             if int(key) <= count:
                 return "enter", int(key) - 1
@@ -1010,14 +1171,12 @@ def browse_items(
         if pos >= total:
             pos = total - 1
         item = items[pos]
-        screen_header("{}  {}/{}".format(title, pos + 1, total))
+        screen_header(title, True, "{}/{}".format(pos + 1, total))
 
         if render_summary is not None:
             render_summary(item, pos, total)
 
-        print(paint("\u2500" * DISPLAY_WIDTH, GREY))
-        key_bar((("n/\u2192", "next"), ("p/\u2190", "prev"), ("d/Enter", "detail")))
-        key_bar((("q/Esc", "back"), ("0-9", "jump")))
+        footer((("\u2190\u2192", "browse"), ("Enter", "open"), ("0-9", "jump"), ("q", "back")))
 
         try:
             key = read_key()
@@ -1325,6 +1484,7 @@ SETTINGS_DEFAULTS = {
     "sleep_s": 300,  # idle seconds before the screen goes off; 0: never
     "wifi_sleep": True,  # Wi-Fi off after a minute of screen off in a key wait
     "autoconnect": True,  # the launcher joins a saved network at start
+    "theme": "Ink",  # the screen's colours (themes.py)
 }
 _SETTINGS = [None]
 
@@ -1353,12 +1513,18 @@ def set_setting(name, value):
 
 def apply_settings():
     """At launcher start: the saved backlights (the keyboard MCU forgets
-    them at power-off)."""
+    them at power-off) and the theme's colours."""
     current = settings()
     if current["brightness"] > 0:
         backlight(current["brightness"])
     if current["keyboard"] >= 0:
         keyboard_light(current["keyboard"])
+    try:
+        import themes
+
+        themes.apply(current["theme"])
+    except Exception:  # an old firmware's display: its own colours
+        pass
 
 
 # ── idle: dimming, the screen off, services ─────

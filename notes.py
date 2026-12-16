@@ -9,6 +9,9 @@ from pico_utils import load_json, save_json
 from pico_utils import screen_header as _screen_header
 from pico_utils import local_time as _local_time, clock_synced as _clock_synced
 from pico_utils import DISPLAY_WIDTH
+from pico_utils import confirm as _confirm, drawn as _drawn, footer as _footer
+from pico_utils import headline as _headline, pick as _pick, read_key as _read_key
+from pico_utils import wait_key as _wait_key
 from pico_utils import paint as _paint, BGREEN, BYELLOW, BWHITE, GREY
 
 
@@ -16,7 +19,7 @@ DATA_FILE = "notes_data.json"
 MAX_NOTES = 50
 MAX_NOTE_CHARS = 800
 MAX_TITLE_CHARS = 60
-MODULE_VERSION = "2026-12-03.1"
+MODULE_VERSION = "2026-12-16.1"
 
 _NOTES = None
 
@@ -136,7 +139,7 @@ def _render_note_summary(note, pos, total):
     state = _paint("DONE", BGREEN) if note.get("done") else _paint("OPEN", BYELLOW)
     print(state + "  " + _paint(note.get("ts", ""), GREY))
     print("")
-    _preview_print(_clip(note.get("t", "?"), MAX_TITLE_CHARS), max_lines=2, fg=BWHITE)
+    _headline(_clip(note.get("t", "?"), MAX_TITLE_CHARS), 2)
     print("")
     _preview_print(_clip(note.get("b", ""), 180), max_lines=4)
     print("")
@@ -146,16 +149,15 @@ def _render_note_summary(note, pos, total):
 def _render_note_detail(note, pos, total):
     # one list, one pager: the body paged on its own count, so a long note
     # scrolled the lines above it off the screen before the first prompt
-    _screen_header("Note Detail")
-    mark = " [DONE]" if note.get("done") else ""
-    lines = ["#{}/{}{}".format(pos + 1, total, mark)]
-    if note.get("ts"):
-        lines.append("Date: {}".format(note["ts"]))
-    lines.append("Title:")
-    lines.extend(_wrap_text(note.get("t", "")))
-    lines.append("---")
-    lines.append("Body:")
-    lines.extend(_wrap_text(note.get("b", "")))
+    _screen_header("Note", True, "{}/{}".format(pos + 1, total))
+    state = _paint("done", BGREEN) if note.get("done") else _paint("open", BYELLOW)
+    lines = [state + "  " + _paint(note.get("ts", ""), GREY), ""]
+    title = note.get("t", "")
+    body = note.get("b", "")
+    if not body.startswith(title):  # a title of its own, not the first words
+        lines.extend([_paint(line, BWHITE) for line in _wrap_text(title)])
+        lines.append("")
+    lines.extend(_wrap_text(body))
     _paged_lines(lines)
 
 
@@ -280,6 +282,64 @@ def _note_key(key, note, pos):
         (undone if note.get("done") else done)(pos + 1)
 
 
+_KEYS = (("Enter", "read"), ("a", "add"), ("x", "done"), ("d", "delete"), ("c", "clear done"))
+
+
+def _read(pos):
+    # One note, with its keys under it; True to stay on the list's row
+    _render_note_detail(_NOTES[pos], pos, len(_NOTES))
+    _footer((("x", "undo" if _NOTES[pos].get("done") else "done"), ("d", "delete"), ("any key", "back")))
+    try:
+        return _read_key()
+    except KeyboardInterrupt:
+        return "esc"
+
+
+def _act(key, pos):
+    # x and d, on the list or on an open note; a failure waits for a key, as
+    # the list is drawn over it
+    note = _NOTES[pos]
+    ok = True
+    if key == "x":
+        ok = (undone if note.get("done") else done)(pos + 1)
+    elif key == "d" and _confirm("Delete this note?", _clip(note.get("t", "?"), 40)):
+        ok = rm(pos + 1)
+    if not ok:
+        _wait_key()
+
+
+def screen():
+    """The notes as a list: Enter reads one, a adds, x ticks it off, d deletes
+    it, c clears the done ones."""
+    notes = _ensure()
+    pos = 0
+    while True:
+        marks = None
+        if _drawn() is not None:
+            import icons
+
+            marks = [(icons.S_DONE, BGREEN) if n.get("done") else (icons.S_BOX, BYELLOW) for n in notes]
+        labels = [_clip(n.get("t", "?"), 38) for n in notes]
+        hints = ["done" if n.get("done") and marks is None else n.get("ts", "")[:5] for n in notes]
+        key, pos = _pick("Notes", labels, hints, _KEYS, pos or 0, marks)
+        if key in ("q", "Q", "esc", "eof", "left"):
+            return
+        if key == "a":
+            _screen_header("New note")
+            print("")
+            # what went wrong, or that a long note was cut, stays to be read
+            if not add_lines() or len(notes[-1]["b"]) >= MAX_NOTE_CHARS:
+                _wait_key()
+            pos = len(notes) - 1
+        elif key == "c":
+            if _confirm("Clear the notes that are done?") and not clear_done():
+                _wait_key()
+        elif pos is not None:
+            if key in ("enter", "right"):
+                key = _read(pos)
+            _act(key, pos)
+
+
 def ver():
     print("notes:", MODULE_VERSION)
     return MODULE_VERSION
@@ -287,6 +347,7 @@ def ver():
 
 def help():
     print("-- Notes --")
+    print("screen()      The list, with its keys")
     print("add(text)     Add a note")
     print("add_lines()   Multi-line note")
     print("add_prompt()  Guided add")

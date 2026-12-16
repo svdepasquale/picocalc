@@ -268,17 +268,19 @@ def test_dates_titles_folds():
     check("folds", rss_news._clean_text("Attesa… 5€ &#8230; &#8364;"), "Attesa... 5EUR ... EUR")
     printed = []
     previews = []
-    saved = rss_news._preview_print
+    titles = []
+    saved = (rss_news._preview_print, rss_news._headline)
     rss_news.print = lambda *args, **kw: printed.append(" ".join([str(a) for a in args]))
     rss_news._preview_print = lambda text, width=0, max_lines=0, fg=None: previews.append(text)
+    rss_news._headline = titles.append
     try:
         item = {"source": "ANSA", "date": "Sat, 04 Oct 2026 08:15:00 +0200", "title": "", "summary": "S"}
         rss_news._render_news_summary(item, 0, 1)
     finally:
         del rss_news.print
-        rss_news._preview_print = saved
+        rss_news._preview_print, rss_news._headline = saved
     check("summary date, no zone", ("08:15:00" in printed[0], "+02" in printed[0]), (True, False))
-    check("summary empty title", previews[0], "(no title)")
+    check("summary empty title", (titles, previews), (["(no title)"], ["S"]))
     pages = []
     saved = (rss_news.CONFIG_FILE, rss_news._paged_lines)
     rss_news.CONFIG_FILE = TMP
@@ -341,7 +343,7 @@ def test_news_detail_one_pager():
     pages = []
     saved = (rss_news._paged_lines, rss_news._screen_header)
     rss_news._paged_lines = lambda lines, page_lines=pu.PAGE_LINES: pages.append(lines)
-    rss_news._screen_header = lambda title, status=True: None
+    rss_news._screen_header = lambda title, status=True, note="": pages.append(note)
     item = {
         "source": "BBC World",
         "date": "Sat, 04 Oct 2026 08:15:00 +0200",
@@ -353,11 +355,11 @@ def test_news_detail_one_pager():
         rss_news._render_news_detail(item, 1, 3)
     finally:
         rss_news._paged_lines, rss_news._screen_header = saved
-    check("one pager", len(pages), 1)
-    lines = pages[0]
-    check("source first", lines[0], "[2/3] BBC World")
-    check("title after the date", lines[lines.index("Title:") + 1], "Titolo")
-    check("summary, link last", ("Summary:" in lines, lines[-2:]), (True, ["Link:", "http://a"]))
+    check("its place in the header, one pager", (pages[0], len(pages)), ("2/3", 2))
+    lines = [plain(line) for line in pages[1]]
+    check("source, date without its zone", lines[:2], ["BBC World", "Sat, 04 Oct 2026 08:15:00"])
+    check("title after them", lines[2:4], ["", "Titolo"])
+    check("summary, link last", ("parola" in lines[5], lines[-2:]), (True, ["", "http://a"]))
     check("lines fit the width", max(len(x) for x in lines) <= pu.DISPLAY_WIDTH, True)
 
 
@@ -410,16 +412,16 @@ def test_note_detail_one_pager():
     pages = []
     saved = (notes._paged_lines, notes._screen_header)
     notes._paged_lines = lambda lines, page_lines=pu.PAGE_LINES: pages.append(lines)
-    notes._screen_header = lambda title, status=True: None
+    notes._screen_header = lambda title, status=True, note="": pages.append(note)
     try:
         note = {"t": "Spesa", "b": "pane\n" + "latte " * 40, "ts": "10-07 09:30", "done": True}
         notes._render_note_detail(note, 0, 2)
     finally:
         notes._paged_lines, notes._screen_header = saved
-    check("one pager", len(pages), 1)
-    lines = pages[0]
-    check("header first", lines[:7], ["#1/2 [DONE]", "Date: 10-07 09:30", "Title:", "Spesa", "---", "Body:", "pane"])
-    check("body wrapped to the width", len(lines) > 8 and max(len(x) for x in lines) <= pu.DISPLAY_WIDTH, True)
+    check("its place in the header, one pager", (pages[0], len(pages)), ("1/2", 2))
+    lines = [plain(line) for line in pages[1]]
+    check("state, title, text", lines[:5], ["done  10-07 09:30", "", "Spesa", "", "pane"])
+    check("body wrapped to the width", len(lines) > 6 and max(len(x) for x in lines) <= pu.DISPLAY_WIDTH, True)
 
 
 def test_note_cut_is_said():

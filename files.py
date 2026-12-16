@@ -8,21 +8,22 @@ import os
 
 from pico_utils import DISPLAY_WIDTH, PAGE_LINES
 from pico_utils import clear_screen as _clear_screen, ensure_screen as _ensure_screen
-from pico_utils import format_bytes as _format_bytes, key_bar as _key_bar
+from pico_utils import format_bytes as _format_bytes, footer as _footer
+from pico_utils import confirm as _confirm, drawn as _drawn
 from pico_utils import paint as _paint, pick as _pick, read_key as _read_key
 from pico_utils import read_line as _read_line, screen_header as _screen_header
 from pico_utils import wait_key as _wait_key
 from pico_utils import console_resume as _console_resume, console_suspend as _console_suspend
 from pico_utils import clean as _clean, sort_by as _sort_by
-from pico_utils import GREY
+from pico_utils import BCYAN, BGREEN, BMAGENTA, BRED, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-11.1"
+MODULE_VERSION = "2026-12-16.1"
 VIEW_MAX = 32768  # bytes the viewer reads from one file
 EDIT_MAX = 32768  # the editor holds the whole file in RAM, several times over
 _DIR = 0x4000
 _QUIT = ("q", "Q", "esc", "eof")
-_FOOTER = (
+_KEYS = (
     (("Enter", "open"), ("←", "up"), ("e", "edit"), ("r", "run"), ("d", "delete")),
     (("n", "new file"), ("m", "new folder"), ("editor", "^S save, Esc quit")),
 )
@@ -160,11 +161,11 @@ def pager(title, lines):
     top = 0
     total = len(lines)
     while True:
-        _screen_header("{}  {}-{}/{}".format(title, top + 1 if total else 0, min(top + rows, total), total))
+        place = "{}-{}/{}".format(top + 1 if total else 0, min(top + rows, total), total)
+        _screen_header(title, True, place)
         for line in lines[top : top + rows]:
             print(line)
-        print(_paint("─" * DISPLAY_WIDTH, GREY))
-        _key_bar((("Space/↓", "page"), ("↑", "back"), ("q", "close")))
+        _footer((("Space ↓", "page"), ("↑", "back"), ("q", "close")))
         try:
             key = _read_key()
         except KeyboardInterrupt:
@@ -198,6 +199,7 @@ def view(path):
         return False
     if binary:
         _screen_header(_short(path))
+        print("")
         print("Binary file, {}.".format(_format_bytes(size)))
         _wait_key()
         return False
@@ -267,12 +269,7 @@ def delete(path, is_dir=False):
         if answer != "yes":
             return False
     else:
-        print("Delete {}{}? y/n".format(_short(path, 40), "/" if is_dir else ""))
-        try:
-            key = _read_key()
-        except KeyboardInterrupt:  # Ctrl+C cancels, as n does
-            key = "esc"
-        if key not in ("y", "Y"):
+        if not _confirm("Delete this folder?" if is_dir else "Delete this file?", _short(path, 40)):
             return False
     try:
         if is_dir:
@@ -339,6 +336,20 @@ def _new_folder(folder):
 # ── browser ─────────────────────────────────────
 
 
+def _mark(icons, name, is_dir):
+    # (small icon, its colour) of a row
+    if is_dir:
+        return icons.S_FOLDER, BYELLOW
+    end = name.lower().rsplit(".", 1)[-1]
+    if end == "wav":
+        return icons.S_NOTE, BRED
+    if end in ("py", "mpy"):
+        return icons.S_CODE, BGREEN
+    if end == "json":
+        return icons.S_FILE, BMAGENTA
+    return icons.S_FILE, BCYAN if end in ("txt", "md") else WHITE
+
+
 def browse(path="/"):
     """File browser from `path`; q goes back."""
     folder = path if path.startswith("/") else join(os.getcwd(), path)
@@ -363,7 +374,12 @@ def browse(path="/"):
             want = None
         labels = [_clean(name) + "/" if is_dir else _clean(name) for name, is_dir, size in items]
         hints = ["folder" if is_dir else _format_bytes(size) for name, is_dir, size in items]
-        key, index = _pick(_short(folder), labels, hints, footer=_FOOTER, pos=pos)
+        marks = None
+        if _drawn() is not None:
+            import icons
+
+            marks = [_mark(icons, name, is_dir) for name, is_dir, size in items]
+        key, index = _pick(_short(folder), labels, hints, _KEYS, pos, marks)
         pos = index or 0
         if key in _QUIT:
             _clear_screen()

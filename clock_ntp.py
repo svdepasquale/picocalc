@@ -7,15 +7,17 @@ from pico_utils import clock_synced as _clock_synced, net_error as _net_error
 from pico_utils import poll_key as _poll_key, sleep_ms as _sleep_ms, title_bar as _title_bar
 from pico_utils import ticks_add as _ticks_add, screen_header as _screen_header
 from pico_utils import paint as _paint, bar as _bar, block_rows as _block_rows, DISPLAY_WIDTH
-from pico_utils import BCYAN, BYELLOW, GREY, GREEN
+from pico_utils import drawn as _drawn, read_key as _read_key, footer as _footer
+from pico_utils import BCYAN, BYELLOW, GREY, GREEN, WHITE, BWHITE, BGREEN, BLACK, BLUE
 
 
-MODULE_VERSION = "2026-10-12.1"
+MODULE_VERSION = "2026-12-16.1"
 NTP_HOST = "pool.ntp.org"
 NTP_TIMEOUT = 5
 MAX_NTP_RETRIES = 2
 
 _timer_start = None
+_timer_last = None  # ms the stopwatch showed when it was stopped
 
 
 def _load_config():
@@ -172,12 +174,13 @@ def timer_start():
 
 
 def timer_stop():
-    global _timer_start
+    global _timer_start, _timer_last
     if _timer_start is None:
         print("No timer running.")
         return None
     elapsed = _ticks_diff(_ticks_ms(), _timer_start)
     _timer_start = None
+    _timer_last = elapsed
     s = elapsed // 1000
     ms = elapsed % 1000
     m = s // 60
@@ -212,6 +215,18 @@ def _beep():
         pass
 
 
+def seconds(text):
+    """Seconds from what was typed: "90" or "1:30". Text it can't read comes
+    back as it is (countdown() says so)."""
+    total = 0
+    try:
+        for part in str(text).strip().split(":"):
+            total = total * 60 + int(part)
+    except ValueError:
+        return text
+    return total
+
+
 def countdown(secs):
     try:
         total = int(secs)
@@ -221,6 +236,8 @@ def countdown(secs):
     if total < 1 or total > 86400:
         print("Range: 1..86400")
         return False
+    if _drawn() is not None:
+        return _countdown_drawn(_drawn(), total)
     print("Countdown {}  ".format(_fmt_secs(total)) + _paint("q", BYELLOW) + " stop")
     deadline = _ticks_add(_ticks_ms(), total * 1000)
     shown = None
@@ -248,6 +265,115 @@ def countdown(secs):
     print(_paint("TIME!", BYELLOW))
     _beep()
     return True
+
+
+def _countdown_drawn(gfx, total):
+    # The countdown on its own screen: big digits over a bar that fills
+    _screen_header("Countdown")
+    _footer((("q", "stop"),))
+    gfx.center("of " + _fmt_secs(total), 190, GREY)
+    deadline = _ticks_add(_ticks_ms(), total * 1000)
+    shown = None
+    while True:
+        left_ms = max(0, _ticks_diff(deadline, _ticks_ms()))
+        left = (left_ms + 999) // 1000
+        if left != shown:
+            words = _fmt_secs(left)
+            if shown is None or len(words) != len(_fmt_secs(shown)):
+                gfx.fill_rect(0, 80, gfx.WIDTH, 64, BLACK)
+            shown = left
+            color = BYELLOW if left <= 10 else BWHITE
+            gfx.digits(words, (gfx.WIDTH - len(words) * 32) // 2, 80, color, True)
+            gfx.meter(30, 164, 260, (total - left) / total, BCYAN, 10)
+        if left_ms <= 0:
+            break
+        if _read_key(100) in ("q", "Q", "esc"):
+            return False
+    gfx.fill_rect(0, 80, gfx.WIDTH, 64, BLACK)
+    gfx.title("TIME!", (gfx.WIDTH - 120) // 2, 88, BYELLOW, 3)
+    _beep()
+    return True
+
+
+# ── the clock's screen ──────────────────────────
+
+_DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTH_NAMES = ("January", "February", "March", "April", "May", "June")
+_MONTH_NAMES += ("July", "August", "September", "October", "November", "December")
+
+
+def stopwatch():
+    """Milliseconds on the stopwatch: running, or as it was stopped."""
+    if _timer_start is not None:
+        return _ticks_diff(_ticks_ms(), _timer_start)
+    return _timer_last or 0
+
+
+def _fact(gfx, x, label, value):
+    gfx.card(x, 164, 98, 42)
+    gfx.center(label, 169, GREY, x, 98)
+    gfx.title(value, x + (98 - len(value) * 8) // 2, 184, WHITE)
+
+
+def _draw_watch(gfx):
+    ms = stopwatch()
+    running = _timer_start is not None
+    if ms < 3600000:
+        words = "{:02d}:{:02d}.{}".format(ms // 60000, ms // 1000 % 60, ms // 100 % 10)
+    else:
+        words = "{}:{:02d}:{:02d}".format(ms // 3600000, ms // 60000 % 60, ms // 1000 % 60)
+    gfx.digits(words, 110, 246, BGREEN if running else WHITE, False, BLUE)
+
+
+def screen():
+    """The clock: big digits, the date, the stopwatch. Returns the key that
+    left it (s, t, c and z are the menu's)."""
+    gfx = _drawn()
+    if gfx is None:  # at the REPL
+        date()
+        return None
+    _screen_header("Clock")
+    _footer((("t", "timer"), ("c", "countdown"), ("s", "sync"), ("z", "zone"), ("q", "back")))
+    gfx.card(6, 212, 308, 80)
+    gfx.text("Stopwatch", 14, 218, GREY)
+    gfx.right("running" if _timer_start is not None else "t starts it", 306, 218, GREY)
+    _draw_watch(gfx)
+    shown = minute = None
+    offset = bar = 0
+    while True:
+        now = int(time.time())
+        if now != shown:
+            shown = now
+            if now // 60 != minute:
+                # once a minute: the zone (from flash) and the header
+                if minute is not None:
+                    gfx.header("Clock")
+                minute = now // 60
+                offset = _get_offset()
+                lt = time.gmtime(now + offset * 3600)
+                gfx.digits("{:02d}:{:02d}".format(lt[3], lt[4]), 54, 40, BWHITE, True)
+                gfx.fill_rect(0, 138, gfx.WIDTH, 16, BLACK)
+                if _clock_synced():
+                    line = "{} {} {} {}".format(_DAY_NAMES[lt[6]], lt[2], _MONTH_NAMES[lt[1] - 1], lt[0])
+                else:
+                    line = "Not set yet: s sets it"
+                gfx.title(line, (gfx.WIDTH - len(line) * 8) // 2, 138, WHITE)
+                utc = time.gmtime(now)
+                _fact(gfx, 6, "UTC", "{:02d}:{:02d}".format(utc[3], utc[4]))
+                _fact(gfx, 111, "day", str(lt[7]))
+                left = 23 - lt[3], 59 - lt[4]
+                _fact(gfx, 216, "left today", "{}h {:02d}m".format(*left))
+            second = now % 60
+            gfx.digits("{:02d}".format(second), 222, 63, BCYAN)
+            if second < bar:  # meter() does not clear what it filled before
+                gfx.fill_rect(54, 118, 212, 6, BLACK)
+            bar = second
+            gfx.meter(54, 118, 212, second / 59, BCYAN, 6)
+        if _timer_start is not None:
+            _draw_watch(gfx)
+        key = _read_key(100 if _timer_start is not None else 200)
+        if key is not None:
+            return key
 
 
 def _fmt_secs(secs):

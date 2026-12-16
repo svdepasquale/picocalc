@@ -387,7 +387,7 @@ def test_digest_list_keys():
             rss_news,
             {
                 "_load_digests": lambda: True,
-                "_pick": lambda title, labels, hints, footer, pos: (seen.append(hints), keys.pop(0))[1],
+                "_pick": lambda title, labels, hints, footer, pos, marks: (seen.append(hints), keys.pop(0))[1],
                 "_digest_read": lambda item: seen.append(item["id"]),
             },
         )

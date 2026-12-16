@@ -18,7 +18,7 @@ try:
 except ImportError:  # CPython: the game logic only
     framebuf = None
 
-MODULE_VERSION = "2026-12-11.1"
+MODULE_VERSION = "2026-12-16.1"
 
 S = 3  # screen pixels per game pixel: the Nokia's chunky look
 FW = 106  # field, in game pixels
@@ -565,7 +565,7 @@ class View:
             self.saved = bytes(current)
             light, dark, mid = _NOKIA
             for i in range(16):
-                value = light if i in (0, 15) else mid if i == 8 else dark
+                value = light if i in (0, 4) else mid if i == 8 else dark
                 current[2 * i] = value >> 8
                 current[2 * i + 1] = value & 0xFF
             # firmware bug: setLUT() copies twice its length in bytes, so 32
@@ -589,7 +589,7 @@ class View:
         games.title("Space Raid", "Lv{}  {}{:06d}".format(w.level, special, w.score))
         if self.band is not None:
             for i in range(min(w.lives, 5)):
-                self.fb.blit(self.mini, 84 + i * 13, 2, 0)
+                self.fb.blit(self.mini, 78 + i * 13, 2, 0)
 
     def render(self, w):
         band = self.band
@@ -653,7 +653,7 @@ class View:
                 band.blit(self.ship, px, py - top, 0)
             if w.state == "clear" or (w.t < 50 and w.state == "play"):
                 text = "LEVEL {} CLEAR".format(w.level) if w.state == "clear" else "LEVEL {}".format(w.level)
-                y = FH * S // 2 - 4
+                y = BAND * 3 - 12  # near the middle, whole in one band
                 if top <= y < bottom:
                     band.text(text, (320 - len(text) * 8) // 2, y - top, BYELLOW)
             start = (FIELD_Y + top) * _ROW_BYTES

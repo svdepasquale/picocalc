@@ -4,12 +4,13 @@ from pico_utils import clean as _clean, clip as _clip
 from pico_utils import load_json, save_json, http_module as _http_module, check_wifi
 from pico_utils import http_request as _http_request, net_error as _net_error
 from pico_utils import paint as _paint, GREY, BWHITE, BBLUE, BCYAN, BGREEN, BYELLOW, BRED
-from pico_utils import BMAGENTA, WHITE
+from pico_utils import BMAGENTA, WHITE, BLACK, BLUE
+from pico_utils import drawn as _drawn, _weekday
 from pico_utils import ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
 
 
 CONFIG_FILE = "weather_config.json"
-MODULE_VERSION = "2026-12-02.1"
+MODULE_VERSION = "2026-12-16.1"
 API_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 # The geocoder ranks names by this language: with "en" the first hit for
@@ -271,7 +272,8 @@ def _fetch(days):
     lat, lon, name = _get_location()
     url = (
         "{}?latitude={}&longitude={}&current_weather=true"
-        "&daily=temperature_2m_max,temperature_2m_min,weathercode"
+        "&hourly=temperature_2m&forecast_hours=24"
+        "&daily=temperature_2m_max,temperature_2m_min,weathercode,precipitation_probability_max"
         "&forecast_days={}&timezone=auto"
     ).format(API_URL, lat, lon, days)
 
@@ -300,6 +302,7 @@ def _fetch(days):
     return {
         "current": data.get("current_weather"),
         "daily": data.get("daily"),
+        "hourly": data.get("hourly"),
         "name": name,
         "label": _location_label(name, lat, lon),
     }
@@ -395,6 +398,164 @@ def _show_days(data, num_days):
         print("{}  {} .. {}  {}".format(short_d, _temp(lo), _temp(hi), _paint(desc, _sky_color(c))))
         forecast_data.append({"date": d, "min": lo, "max": hi, "desc": desc})
     return forecast_data
+
+
+# ── the drawn screen ────────────────────────────
+
+SCREEN_DAYS = 5
+_WINDS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+_WEEK = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def _sky_icon(code, day=True):
+    # (icon, colour) for a WMO code
+    import icons
+
+    if code in (0, 1):
+        return (icons.SUN, BYELLOW) if day else (icons.MOON, BMAGENTA)
+    if code == 2:
+        return (icons.WEATHER, BYELLOW) if day else (icons.CLOUD_MOON, BMAGENTA)
+    if code in (45, 48):
+        return icons.FOG, WHITE
+    if code in (71, 73, 75, 77, 85, 86):
+        return icons.SNOW, BWHITE
+    if type(code) is int and code >= 95:
+        return icons.STORM, BYELLOW
+    if type(code) is int and code > 50:
+        return icons.RAIN, BBLUE
+    return icons.CLOUD, WHITE
+
+
+def _number(value):
+    return value if type(value) in (int, float) else None
+
+
+def _degrees(value):
+    value = _number(value)
+    return "?" if value is None else "{}\u00b0".format(int(round(value)))
+
+
+def _at(table, name, i):
+    values = table.get(name)
+    return values[i] if isinstance(values, list) and i < len(values) else None
+
+
+def _draw_now(gfx, data):
+    now = data["current"]
+    daily = data["daily"] if isinstance(data["daily"], dict) else {}
+    code = now.get("weathercode", -1)
+    picture, tint = _sky_icon(code, now.get("is_day", 1))
+    gfx.card(6, 30, 308, 82)
+    gfx.icon(picture, 16, 46, tint, 2)
+    temp = _number(now.get("temperature"))
+    value = int(round(temp)) if temp is not None else None
+    x = 78
+    if value is None:
+        gfx.title("?", x, 50, BWHITE, 2)
+    else:
+        if value < 0:
+            gfx.fill_rect(x, 69, 12, 4, BWHITE)
+            x += 16
+        x = gfx.digits(str(abs(value)), x, 38, BWHITE, True, BLUE)
+        gfx.frame(x + 2, 46, 10, 10, BWHITE, BLUE)
+    x = 170
+    gfx.text(_clip(data["label"], 23), x, 37, GREY)
+    gfx.title(WMO_CODES.get(code, "Code {}".format(code)), x, 51, tint)
+    wind = _number(now.get("winddirection"))
+    side = _WINDS[int(wind / 45 + 0.5) % 8] if wind is not None else ""
+    gfx.text("wind {} km/h {}".format(now.get("windspeed", "?"), side), x, 73, WHITE)
+    rain = _number(_at(daily, "precipitation_probability_max", 0))
+    x = gfx.text(_degrees(_at(daily, "temperature_2m_min", 0)), x, 89, BBLUE) + 6
+    x = gfx.text(_degrees(_at(daily, "temperature_2m_max", 0)), x, 89, BRED) + 12
+    if rain is not None:
+        gfx.text("rain {}%".format(rain), x, 89, GREY)
+
+
+def _draw_hours(gfx, hourly):
+    # The next 24 hours as a filled curve, the hours under it
+    temps = hourly.get("temperature_2m") if isinstance(hourly, dict) else None
+    if not isinstance(temps, list):
+        return
+    temps = [_number(t) for t in temps]
+    if len(temps) < 2 or None in temps:
+        return
+    low, high = min(temps), max(temps)
+    span = (high - low) or 1
+    x0, top, w, h = 34, 134, 276, 44
+    base = top + h + 6
+    gfx.text("next 24 hours", 8, 117, GREY)
+    gfx.text(_degrees(high), 8, top - 4, BRED)
+    gfx.text(_degrees(low), 8, top + h - 7, BBLUE)
+    steps = len(temps) - 1
+    for x in range(0, w, 2):
+        at = x * steps / w
+        i = int(at)
+        t = temps[i] + (temps[i + 1] - temps[i]) * (at - i)
+        y = top + int((high - t) * h / span)
+        gfx.fill_rect(x0 + x, y, 2, base - y, BLUE)
+        gfx.fill_rect(x0 + x, y, 2, 3, BCYAN)
+    for i in range(0, steps, 4):
+        hour = str(_at(hourly, "time", i) or "")[11:13]
+        gfx.text(hour, x0 + i * w // steps, base + 3, GREY)
+
+
+def _draw_days(gfx, daily):
+    if not isinstance(daily, dict):
+        return
+    dates = daily.get("time") or []
+    for i in range(min(SCREEN_DAYS, len(dates))):
+        x = 6 + i * 62
+        gfx.card(x, 204, 60, 90)
+        try:
+            year, month, day = [int(part) for part in str(dates[i]).split("-")]
+            name = "Today" if i == 0 else "{} {}".format(_WEEK[_weekday(year, month, day)], day)
+        except ValueError:
+            name = "?"
+        gfx.center(name, 208, BWHITE if i == 0 else WHITE, x, 60)
+        picture, tint = _sky_icon(_at(daily, "weathercode", i))
+        gfx.icon(picture, x + 18, 222, tint)
+        low = gfx.cp(_degrees(_at(daily, "temperature_2m_min", i)))
+        high = gfx.cp(_degrees(_at(daily, "temperature_2m_max", i)))
+        at = x + (60 - (len(low) + len(high) + 1) * 6) // 2
+        at = gfx.text(low, at, 250, BBLUE) + 6
+        gfx.text(high, at, 250, BRED)
+        rain = _number(_at(daily, "precipitation_probability_max", i))
+        if rain is not None:
+            gfx.center("{}%".format(rain), 264, GREY, x, 60)
+            gfx.meter(x + 8, 281, 44, rain / 100, BBLUE, 4)
+
+
+def show():
+    """The weather screen: now, the next 24 hours, five days. Printed
+    (report()) where gfx does not draw."""
+    gfx = _drawn()
+    if gfx is None:
+        return report()
+    data = _weather(SCREEN_DAYS)
+    if data is None:
+        return None  # it said why
+    if not isinstance(data["current"], dict):
+        print("Bad response.")
+        return None
+    gfx.fill_rect(0, gfx.HEADER_H, gfx.WIDTH, gfx.HEIGHT - gfx.HEADER_H, BLACK)
+    _draw_now(gfx, data)
+    _draw_hours(gfx, data["hourly"])
+    _draw_days(gfx, data["daily"])
+    return data
+
+
+BRIEF_MS = 3600000  # older than an hour, it is not the weather now
+
+
+def brief():
+    """The weather read in the last hour in a few words, "" for none."""
+    data, _, at = _LAST_FETCH
+    if at is None or not 0 <= _ticks_diff(_ticks_ms(), at) < BRIEF_MS:
+        return ""  # none, for another place, or old
+    current = data["current"] if data else None
+    if not isinstance(current, dict):
+        return ""
+    return "{}\u00b0 {}".format(current.get("temperature", "?"), WMO_CODES.get(current.get("weathercode"), ""))
 
 
 def ver():

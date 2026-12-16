@@ -1,4 +1,4 @@
-"""Settings: the screen and keyboard lights, when the screen dims and goes
+"""Settings: the colours, the screen and keyboard lights, when the screen dims and goes
 off, Wi-Fi at start and in standby, and switching the PicoCalc off. Values
 live in settings.json (pico_utils.settings()); the launcher applies the
 lights at start, since the keyboard MCU forgets them at power-off."""
@@ -6,18 +6,21 @@ lights at start, since the keyboard MCU forgets them at power-off."""
 from pico_utils import backlight as _backlight, keyboard_light as _keyboard_light
 from pico_utils import battery as _battery
 from pico_utils import paint as _paint, pick as _pick, power_off as _power_off
-from pico_utils import read_key as _read_key, screen_header as _screen_header
+from pico_utils import screen_header as _screen_header
 from pico_utils import screen_off as _screen_off, set_setting as _set_setting
 from pico_utils import settings as _settings, wait_key as _wait_key
-from pico_utils import BRED, BYELLOW, GREY
+from pico_utils import confirm as _confirm
+from pico_utils import BRED, GREY
+import themes
 
 
-MODULE_VERSION = "2026-10-12.1"
+MODULE_VERSION = "2026-12-16.1"
 _QUIT = ("q", "Q", "esc", "eof")
 DIM_CHOICES = (15, 30, 60, 120, 300, 0)  # seconds, 0 (never) last
 SLEEP_CHOICES = (60, 120, 300, 600, 1800, 0)
 POWER_OFF_DELAY_S = 6  # the keyboard MCU's minimum
 _ROWS = (
+    ("Colours", "theme"),
     ("Screen brightness", "light"),
     ("Keyboard light", "keys"),
     ("Dim after", "dim_s"),
@@ -62,12 +65,13 @@ def _hints(state):
     current = _settings()
     light, keys = state
     return [
-        "{} of 15".format(light) if light else "n/a",
-        ("{} of 7".format(keys) if keys else "off") if keys is not None else "n/a",
+        ("swatch", None, current["theme"]),
+        ("bar", light / 15, "{} of 15".format(light)) if light else "n/a",
+        ("bar", keys / 7, "{} of 7".format(keys) if keys else "off") if keys is not None else "n/a",
         duration(current["dim_s"]),
         duration(current["sleep_s"]),
-        "on" if current["autoconnect"] else "off",
-        "on" if current["wifi_sleep"] else "off",
+        ("switch", current["autoconnect"], "on" if current["autoconnect"] else "off"),
+        ("switch", current["wifi_sleep"], "on" if current["wifi_sleep"] else "off"),
         "",
         "",
     ]
@@ -84,6 +88,10 @@ def _change(name, state, direction, wrap):
         keys = step(tuple(range(8)), keys, direction, wrap)
         _keyboard_light(keys)
         _set_setting("keyboard", keys)
+    elif name == "theme":
+        theme = step(themes.names(), current[name], direction, True)
+        themes.apply(theme)
+        _set_setting(name, theme)
     elif name == "dim_s":
         _set_setting(name, step(DIM_CHOICES, current[name], direction, wrap))
     elif name == "sleep_s":
@@ -110,14 +118,9 @@ def switch_off():
     """Ask, then have the keyboard MCU switch the PicoCalc off. On USB power
     the Pico stays on: it waits for the PicoCalc to come back on and then
     restarts, so the screen is set up again."""
-    _screen_header("Switch off")
-    print("Switch the PicoCalc off? " + _paint("y", BYELLOW) + "/n")
-    try:
-        key = _read_key()
-    except KeyboardInterrupt:
-        key = "esc"
-    if key not in ("y", "Y"):
+    if not _confirm("Switch the PicoCalc off?"):
         return False
+    _screen_header("Switch off")
     if not _power_off(POWER_OFF_DELAY_S):
         print(_paint("The keyboard MCU did not answer.", BRED))
         _wait_key()

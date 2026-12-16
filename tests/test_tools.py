@@ -26,6 +26,33 @@ def test_format_result():
     check("nan", sc._format_result(float("nan")), "nan")
 
 
+def test_long_result_is_whole():
+    # two lines of 38 cut 2^1000 before its exponent
+    def body(fake, vt):
+        import gfx
+
+        gfx.begin()
+        gfx.app()
+        saved = swap(sc, {"_format_result": lambda value: "1.07150860718626732094842504906000181056140481e301", "_store": lambda e, r: None})
+        drawn = []
+        try:
+            sc.print = lambda *a: drawn.append(a[0])
+            sc._print_result("2**1000", 2)
+        finally:
+            del sc.print
+            unswap(sc, saved)
+        check("one line, the exponent in it", (len(drawn), "e301" in drawn[0]), (1, True))
+        del fake.calls[:]
+        saved = swap(sc, {"_store": lambda e, r: None})
+        try:
+            sc._print_result("6*7", 42)
+        finally:
+            unswap(sc, saved)
+        check("a short one is big", [c[1] for c in fake.calls if c[0] == "text"], [b"= 42"])
+
+    with_display(body)
+
+
 def test_format_result_float32():
     # rp2 floats are float32: the values the device produces, shown as there.
     saved = sc._SINGLE

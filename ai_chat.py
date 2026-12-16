@@ -9,7 +9,7 @@ from pico_utils import load_json, save_json, http_module as _http_module, check_
 from pico_utils import http_request as _http_request, net_error as _net_error
 from pico_utils import ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
 from pico_utils import screen_header as _screen_header, clear_screen as _clear_screen
-from pico_utils import DISPLAY_WIDTH
+from pico_utils import DISPLAY_WIDTH, footer as _footer
 from pico_utils import paint as _paint, GREY, BCYAN
 
 try:
@@ -55,7 +55,7 @@ EFFORT_LIMITS = {
 MAX_LINE_BYTES = 8192  # one streamed line
 MAX_STREAM_MS = 120000  # a reply that streams longer is stopped (or twice the wait)
 KEY_POLL_MS = 50  # q/Esc while a reply streams
-MODULE_VERSION = "2026-12-11.1"
+MODULE_VERSION = "2026-12-16.1"
 MAX_HISTORY_MESSAGES = 6
 _HISTORY = []
 _MEMORY_ENABLED = True
@@ -88,8 +88,8 @@ def _render_response_summary(item, pos, total):
 def _render_response_detail(item, pos, total):
     # One pager over all of it: two (question, then answer) put 33 rows on
     # a 30-row screen before the first pause, the model and Q: scrolled off.
-    _screen_header("AI Detail")
-    lines = ["[{}/{}] {}".format(pos + 1, total, _clip(item.get("model", "?"), 24))]
+    _screen_header("Answer", True, "{}/{}".format(pos + 1, total))
+    lines = [_paint(_clip(item.get("model", "?"), 24), GREY)]
     lines.append("ms: {}".format(item.get("elapsed_ms", 0)))
     lines.append("Q:")
     lines.extend(_wrap_text(item.get("prompt", "")))
@@ -788,10 +788,18 @@ def ask(prompt, model=None, max_tokens=None, temperature=None, use_memory=None):
     return text
 
 
+def _model_name():
+    config = _load_config()
+    if config.get("endpoint"):
+        return _clip(_clean(str(config.get("endpoint_model") or "server")), 18)
+    name = str(config.get("model") or DEFAULT_MODEL)
+    return _clip(name[7:] if name.startswith("claude-") else name, 18)
+
+
 def chat(with_view=False):
-    _screen_header("AI chat")
-    print(_paint("Type a question, Enter sends. Empty line or q exits.", GREY))
-    print(_paint("q/Esc stops a reply once its words arrive.", GREY))
+    _screen_header("AI chat", True, _model_name())
+    _footer((("Enter", "send"), ("Esc", "stop a reply"), ("q Enter", "back")))
+    print(_paint("Type a question. An empty line goes back.", GREY))
     print("")
     try:
         while True:

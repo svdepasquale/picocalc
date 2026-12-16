@@ -8,10 +8,10 @@ import games
 from games import Pad as _Pad, Screen as _Screen, Sound as _Sound
 from pico_utils import sleep_ms as _sleep_ms, ticks_add as _ticks_add
 from pico_utils import ticks_diff as _ticks_diff, ticks_ms as _ticks_ms
-from pico_utils import BLACK, BGREEN, BRED, BWHITE, GREEN, GREY
+from pico_utils import BLACK, BLUE, BGREEN, BRED, BWHITE, GREEN, GREY
 
 
-MODULE_VERSION = "2026-11-10.1"
+MODULE_VERSION = "2026-12-16.1"
 START_MS = 150  # time per step at the start
 FASTEST_MS = 60
 SPEEDUP_MS = 4  # per food eaten
@@ -115,8 +115,8 @@ def step(state):
 
 CELL = 10
 X0 = (320 - WIDTH * CELL) // 2
-Y0 = 22
-_STATUS_Y = Y0 + HEIGHT * CELL + 7
+Y0 = 18
+_STATUS_Y = Y0 + HEIGHT * CELL + 6
 
 
 def _xy(cell):
@@ -150,7 +150,7 @@ def _erase(fb, cell):
 
 
 def _status(fb, score, best):
-    fb.fill_rect(0, _STATUS_Y, 170, 8, BLACK)
+    fb.fill_rect(0, _STATUS_Y, 170, 12, BLACK)
     x = games.gfx.text("Score {}".format(score), X0, _STATUS_Y, BWHITE)
     games.gfx.text("Best {}".format(max(best, score)), x + 18, _STATUS_Y, GREY)
 
@@ -160,17 +160,17 @@ def _draw(fb, state, best):
     games.title("Snake")
     w = WIDTH * CELL
     h = HEIGHT * CELL
-    fb.fill_rect(X0 - 4, Y0 - 4, w + 8, 2, GREY)
-    fb.fill_rect(X0 - 4, Y0 + h + 2, w + 8, 2, GREY)
-    fb.fill_rect(X0 - 4, Y0 - 4, 2, h + 8, GREY)
-    fb.fill_rect(X0 + w + 2, Y0 - 4, 2, h + 8, GREY)
+    fb.fill_rect(X0 - 4, Y0 - 4, w + 8, 2, BLUE)
+    fb.fill_rect(X0 - 4, Y0 + h + 2, w + 8, 2, BLUE)
+    fb.fill_rect(X0 - 4, Y0 - 4, 2, h + 8, BLUE)
+    fb.fill_rect(X0 + w + 2, Y0 - 4, 2, h + 8, BLUE)
     for cell in state["snake"][:-1]:
         _body(fb, cell)
     _head(fb, state["snake"][-1], state["dir"])
     if state["food"] is not None:
         _food(fb, state["food"])
     _status(fb, state["score"], best)
-    games.gfx.key_bar(_KEYS, 320 - games._keys_width(_KEYS) - 4, _STATUS_Y)
+    games.gfx.key_bar(_KEYS, 320 - games.gfx.keys_width(_KEYS) - 6, _STATUS_Y, GREY)
 
 
 _KEYS = tuple((games.gfx.cp(k), games.gfx.cp(v)) for k, v in (("p", "pause"), ("m", "sound")))

@@ -12,7 +12,8 @@ from pico_utils import poll_key as _poll_key
 from pico_utils import screen_header as _screen_header
 from pico_utils import pick as _pick, wait_key as _wait_key
 from pico_utils import DISPLAY_WIDTH
-from pico_utils import paint as _paint, BCYAN, BWHITE, GREY
+from pico_utils import drawn as _drawn, headline as _headline
+from pico_utils import paint as _paint, BCYAN, BWHITE, BYELLOW, GREY
 
 try:
     import ujson as json
@@ -33,7 +34,7 @@ MAX_SUMMARY_CHARS = 480
 DEFAULT_PREVIEW_CHARS = 110
 DEFAULT_ITEMS_PER_FEED = 2
 MAX_FEEDS = 12
-MODULE_VERSION = "2026-12-12.1"
+MODULE_VERSION = "2026-12-16.1"
 
 DEFAULT_FEEDS = [
     {"name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
@@ -109,11 +110,11 @@ def _render_news_summary(item, pos, total, preview_chars=DEFAULT_PREVIEW_CHARS):
     date = _short_date(item.get("date", ""))
     print(_paint(_clip(item.get("source", "?"), 18), BCYAN) + "  " + _paint(_clip(date, 30), GREY))
     print("")
-    _preview_print(_clip(item.get("title") or "(no title)", MAX_TITLE_CHARS), max_lines=3, fg=BWHITE)
+    _headline(_clip(item.get("title") or "(no title)", MAX_TITLE_CHARS))
     print("")
     preview = _clip(item.get("summary", ""), preview_chars)
     if preview:
-        _preview_print(preview, max_lines=4)
+        _preview_print(preview, max_lines=4 if _drawn() is None else 10)
     else:
         print("(no preview)")
 
@@ -121,22 +122,22 @@ def _render_news_summary(item, pos, total, preview_chars=DEFAULT_PREVIEW_CHARS):
 def _render_news_detail(item, pos, total):
     # one list, one pager: a pager per field scrolled the lines above a
     # long summary off the screen before the first prompt
-    _screen_header("RSS Detail")
-    lines = ["[{}/{}] {}".format(pos + 1, total, _clip(item.get("source", "?"), 18))]
+    _screen_header("Article", True, "{}/{}".format(pos + 1, total))
+    lines = [_paint(_clip(item.get("source", "?"), 40), BCYAN)]
     if item.get("date"):
-        lines.extend(_wrap_text("Date: {}".format(item["date"])))
-    lines.append("Title:")
-    lines.extend(_wrap_text(item.get("title") or "(no title)"))
+        lines.append(_paint(_clip(_short_date(item["date"]), 40), GREY))
+    lines.append("")
+    lines.extend([_paint(line, BWHITE) for line in _wrap_text(item.get("title") or "(no title)")])
 
     summary = item.get("summary", "")
     if summary:
-        lines.append("Summary:")
+        lines.append("")
         lines.extend(_wrap_text(summary))
 
     link = item.get("link", "")
     if link:
-        lines.append("Link:")
-        lines.extend(_wrap_text(link))
+        lines.append("")
+        lines.extend([_paint(line, GREY) for line in _wrap_text(link)])
     _paged_lines(lines)
 
 
@@ -1545,6 +1546,15 @@ def _digest_read(item):
     _wait_key()
 
 
+def _digest_marks():
+    # a page for an unread one, a tick for a read one
+    if _drawn() is None:
+        return None
+    import icons
+
+    return [(icons.S_FILE, BYELLOW) if item["unread"] else (icons.S_CHECK, GREY) for item in _DIGESTS]
+
+
 def _digest_done(item):
     config = _mf_config()
     if config is not None and _mf_mark(config, [item["id"]]):
@@ -1568,7 +1578,7 @@ def digests(show=True):
             while True:
                 labels = [item["title"] for item in _DIGESTS]
                 hints = ["new" if item["unread"] else "" for item in _DIGESTS]
-                key, pos = _pick("Digests", labels, hints, _DIGEST_KEYS, pos)
+                key, pos = _pick("Digests", labels, hints, _DIGEST_KEYS, pos, _digest_marks())
                 if key in ("enter", "right"):
                     _digest_read(_DIGESTS[pos])
                 elif key == "d":

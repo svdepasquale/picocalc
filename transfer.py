@@ -12,14 +12,16 @@ serial manages ~8 KB/s: a song took an hour that way."""
 import gc
 import os
 
+import pico_utils as _pu
 from pico_utils import DISPLAY_WIDTH
 from pico_utils import check_wifi as _check_wifi, clean as _clean, clip as _clip
-from pico_utils import format_bytes as _format_bytes, key_bar as _key_bar
+from pico_utils import drawn as _drawn, footer as _footer, format_bytes as _format_bytes
+from pico_utils import preview_lines as _preview_lines
 from pico_utils import paint as _paint, poll_key as _poll_key, sort_by as _sort_by
 from pico_utils import screen_header as _screen_header, ticks_diff as _ticks_diff
 from pico_utils import ticks_add as _ticks_add, ticks_ms as _ticks_ms, wait_key as _wait_key
 from pico_utils import activity as _activity, read_key as _read_key, screen_on as _screen_on
-from pico_utils import BCYAN, BRED, BYELLOW, GREY
+from pico_utils import BCYAN, BLACK, BRED, BWHITE, BYELLOW, GREY, WHITE
 
 try:
     import ujson as json
@@ -27,7 +29,7 @@ except ImportError:
     import json
 
 
-MODULE_VERSION = "2026-12-12.1"
+MODULE_VERSION = "2026-12-16.1"
 PORT = 80
 SD_ROOT = "/sd"
 MAX_UPLOAD = 64 * 1024 * 1024
@@ -626,18 +628,37 @@ def _log(state, line):
 
 def _draw(url, pin, state):
     _screen_header("Transfer")
+    gfx = _drawn()
+    if gfx is not None:
+        gfx.card(6, 30, 308, 66)
+        gfx.text("On a computer on the same Wi-Fi, open", 16, 36, GREY)
+        gfx.title(url, 16, 53, BCYAN)
+        gfx.text("SD card only. New computers and code ask here.", 16, 77, GREY)
+        gfx.card(6, 102, 308, 92)
+        gfx.text("PIN", 16, 108, GREY)
+        gfx.digits(pin, (gfx.WIDTH - len(pin) * 32) // 2, 118, BYELLOW, True, _pu.BLUE)
+        gfx.text("Activity", 16, 202, GREY)
+        _footer((("q", "stop"),))
+        _draw_log(state)
+        return
     print(" On a computer on the same Wi-Fi, open:")
     print("   " + _paint(url, BCYAN))
     print(" PIN   " + _paint("  ".join(pin), BYELLOW))
     print("")
     print(_paint(" SD card only. curl: help() in the REPL.", GREY))
     print(_paint(" A new computer, or code, asks here: y allows.", GREY))
-    print(_paint("─" * DISPLAY_WIDTH, GREY))
-    _key_bar((("q", "stop"),))
+    _footer((("q", "stop"),))
     _draw_log(state)
 
 
 def _draw_log(state):
+    gfx = _drawn()
+    if gfx is not None:
+        gfx.fill_rect(0, 216, gfx.WIDTH, LOG_LINES * 13, BLACK)
+        for i, line in enumerate(state["log"]):
+            gfx.text(line[:48], 16, 216 + i * 13, WHITE)
+        state["dirty"] = False
+        return
     print("\x1b[12;1H", end="")
     for i in range(LOG_LINES):
         line = state["log"][i] if i < len(state["log"]) else ""
@@ -664,8 +685,13 @@ def _answer(state, question):
     # only after ASK_QUIET_MS without one (see there).
     _screen_on()
     _activity()
-    _log(state, question + " y/n")
-    _draw_log(state)
+    gfx = _drawn()
+    if gfx is not None:
+        lines = [(line, BWHITE) for line in _preview_lines(question, 44, 3)]
+        gfx.box(lines, (("y", "yes"), ("n", "no")), BYELLOW)
+    else:
+        _log(state, question + " y/n")
+        _draw_log(state)
     start = last = _ticks_ms()
     while True:
         left = ASK_MS - _ticks_diff(_ticks_ms(), start)
@@ -710,7 +736,14 @@ def serve(port=PORT, root=SD_ROOT):
         return _quit_pressed()
 
     state["abort"] = abort
-    state["confirm"] = lambda question: _answer(state, question)
+
+    def confirm(question):
+        answer = _answer(state, question)
+        if _drawn() is not None:
+            _draw(url, state["pin"], state)  # the box was over it
+        return answer
+
+    state["confirm"] = confirm
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     _sd(SD_FAST)
     try:

@@ -1,5 +1,6 @@
 import time
 
+import pico_utils as _pu
 from pico_utils import net_error as _net_error
 from pico_utils import screen_header as _screen_header, paged_lines as _paged_lines
 from pico_utils import sleep_ms as _sleep_ms, ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
@@ -24,7 +25,7 @@ WLAN_WARMUP_MS = 800
 SCAN_RETRY_COUNT = 2
 SCAN_RETRY_DELAY_MS = 1200
 MAX_CONNECT_CANDIDATES = 2
-WIFI_MANAGER_VERSION = "2026-12-11.1"
+WIFI_MANAGER_VERSION = "2026-12-16.1"
 _NETWORK_MODULE = None
 
 # wlan.status() in words, for the WiFi screen and failed connects: the rp2
@@ -205,12 +206,71 @@ def print_connection_status():
         print("IP:", info["ifconfig"][0])
 
 
+def _strength(rssi):
+    # dBm to 0-1: -90 is the edge of usable, -40 next to the router
+    return max(0.05, min(1, (rssi + 90) / 50))
+
+
+def _draw_status(gfx, info):
+    import icons
+
+    up = info["connected"]
+    gfx.card(6, 32, 308, 84)
+    gfx.icon(icons.WIFI, 18, 50, _pu.BGREEN if up else _pu.GREY, 2)
+    name = info["ssid"] or ("Connected" if up else "Not connected")
+    if len(name) > 28:
+        gfx.text(name, 84, 46, _pu.BWHITE)
+    else:
+        gfx.title(name, 84, 44)
+    gfx.text(_status_text(info["status"]), 84, 66, _pu.BGREEN if up else _pu.GREY)
+    if not up:
+        gfx.text("c looks for a network", 84, 90, _pu.GREY)
+        return
+    try:
+        rssi = _sta_wlan().status("rssi")
+        gfx.meter(84, 95, 120, _strength(rssi), _pu.BGREEN, 6)
+        gfx.text("{} dBm".format(rssi), 214, 92, _pu.GREY)
+    except Exception:  # a port without it
+        pass
+    labels = ("Address", "Mask", "Router", "DNS")
+    for i, value in enumerate(info["ifconfig"][:4]):
+        x = 6 + i % 2 * 156
+        y = 122 + i // 2 * 43
+        gfx.card(x, y, 152, 39)
+        gfx.text(labels[i], x + 10, y + 5, _pu.GREY)
+        gfx.text(str(value), x + 10, y + 20, _pu.WHITE)
+
+
+def show_status():
+    """The Wi-Fi screen: network, signal, addresses. Printed (st()) where gfx
+    does not draw."""
+    gfx = _pu.drawn()
+    if gfx is None:
+        return print_connection_status()
+    _draw_status(gfx, get_connection_status())
+
+
+def _choose_drawn(networks):
+    # Every network found, its signal as a bar, open ones named.
+    labels = [found[0] for found in networks]
+    hints = [("bar", _strength(rssi), "open" if auth == 0 else "{} dBm".format(rssi)) for ssid, rssi, auth in networks]
+    keys = (("\u2191\u2193", "choose"), ("Enter", "join"), ("q", "cancel"))
+    key, pos = _pu.pick("Choose a network", labels, hints, keys)
+    if key not in ("enter", "right"):
+        return None
+    _screen_header("WiFi")
+    print("")
+    return networks[pos]
+
+
 def choose_network(networks):
     """One key picks one of scan_networks()' first nine: its (ssid, rssi,
     auth), or None."""
     if not networks:
         print("No WiFi networks.")
         return None
+    if _pu.drawn() is not None:
+        return _choose_drawn(networks)
 
     _screen_header("WiFi Setup")
     print("Choose network")
@@ -524,6 +584,21 @@ def saved():
     return names
 
 
+def saved_screen():
+    """The saved networks as a list: d forgets one."""
+    pos = 0
+    while True:
+        names = sorted(load_credentials().keys())
+        keys = (("\u2191\u2193", "choose"), ("d", "forget"), ("q", "back"))
+        key, pos = _pu.pick("Saved networks", [_clean(name) for name in names], None, keys, pos or 0)
+        if key == "d" and pos is not None:
+            if _pu.confirm("Forget this network?", _clean(names[pos])):
+                if not _forget(names[pos]):
+                    _pu.wait_key()
+        elif key in ("q", "Q", "esc", "eof", "left"):
+            return
+
+
 def forget(name_or_index):
     credentials = load_credentials()
     names = sorted(credentials.keys())
@@ -536,7 +611,13 @@ def forget(name_or_index):
         pass
     if name is None and name_or_index in credentials:
         name = name_or_index  # also a name of digits only, like "12345678"
-    if name is None:
+    return _forget(name)
+
+
+def _forget(name):
+    # the network of exactly this name, read again: the file may have changed
+    credentials = load_credentials()
+    if name not in credentials:
         print("Not found.")
         return False
     del credentials[name]
