@@ -536,4 +536,14 @@ def test_launcher_tiles():
             unswap(menu, saved)
 
 
-run(globals())
+def unload():
+    # The apps a test loaded, as the launcher does when memory is short:
+    # all of them together do not fit on the device.
+    for name in ("menu", "ai_chat", "files", "rss_news", "reader", "weather", "cal", "clock_ntp", "sys_status", "wifi_manager",
+                 "transfer", "music", "synthesizer", "games", "snake", "tetris", "space", "notes", "apps", "settings", "speed",
+                 "home", "homelab", "router", "scientific_calc"):
+        sys.modules.pop(name, None)
+    gc.collect()
+
+
+run(globals(), unload)

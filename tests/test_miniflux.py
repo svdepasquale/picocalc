@@ -278,7 +278,9 @@ def test_digests_are_kept():
         check("two digests", rss_news.digests(show=False), 2)
         check("newest first", _kept(), [[11, "Tech · 11 dicembre", False], [10, "News · 11 dicembre", True]])
         check("category looked up", req.calls[0][1], "https://feed.example/v1/categories")
-        check("entries asked", req.calls[1][1], "https://feed.example/v1/entries?category_id=12&order=id&direction=desc&limit=9")
+        most = rss_news.MF_FIRST if rss_news._is_dir("/sd") else rss_news.MF_KEEP_FLASH
+        want = "https://feed.example/v1/entries?category_id=12&order=id&direction=desc&limit={}".format(most)
+        check("entries asked", req.calls[1][1], want)
         check("key sent", req.calls[1][2]["headers"]["X-Auth-Token"], "k")
         check("id kept", pu.load_json(TMP).get("digest_id"), 12)
         with open(SHELF + "/10.txt") as f:

@@ -277,8 +277,9 @@ def with_display(body):
         pu._CONSOLE[0] = None
 
 
-def run(namespace):
-    # every test_* callable of an area file, in name order
+def run(namespace, after=None):
+    # every test_* callable of an area file, in name order; after() goes
+    # between them
     tests = [(k, v) for k, v in sorted(namespace.items()) if k.startswith("test_") and callable(v)]
     for name, fn in tests:
         if sys.platform == "rp2":
@@ -288,6 +289,8 @@ def run(namespace):
         except Exception as error:
             FAILS.append(name)
             print("ERROR", name, repr(error))
+        if after is not None:
+            after()
     print("{} tests, {} failed".format(len(tests), len(FAILS)))
     # On the device sys.exit() in the raw REPL soft-resets MicroPython: the
     # stock terminal comes back and the next mpremote connection stalled
