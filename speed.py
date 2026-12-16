@@ -164,7 +164,7 @@ def ver():
 def help():
     print("-- Speed --")
     print("apply(mhz, fast=False)  150 to 200 MHz now")
-    print("Kept by Settings: Processor, Fast screen")
+    print("Settings keeps it: Speed, f for the screen")
 
 
 def h():

@@ -307,8 +307,10 @@ change track; `0` switches every light off, after a `y`.
 The first time it looks for both by itself: the speaker by asking the network
 (SSDP), the bridge by asking Philips' discovery page, which knows the bridges
 behind your connection. Press the round button on the bridge when it says so:
-the key it gives is kept in `/home_config.json`. `r` looks again. After that
-everything stays in the house. The bridge is spoken to over plain HTTP, its
+the key it gives is kept in `/home_config.json`. `r` looks for what does not
+answer (the key stays when the bridge only changed its address), pairs the
+bridge when it is not, and with the speaker chosen looks for another one:
+with several you pick from a list. After that everything stays in the house. The bridge is spoken to over plain HTTP, its
 key included, as its old interface allows: whoever can read your Wi-Fi's
 traffic could switch your lights.
 
@@ -536,8 +538,8 @@ Countdown:
 - `c.countdown(120)` / `c.cd(120)` → wait 120s with progress updates, then
   print TIME! and beep three times
 - `q`/Esc cancels; on the launcher's screen `b` leaves it running while you
-  use other apps: it rings there (the music stops for it; in a game once you
-  leave it), and the launcher says how long is left
+  use other apps: it rings there, in a game too (the music stops for it; in
+  the text editor once you leave it), and the launcher says how long is left
 
 Live clock:
 - `c.live()` → big clock updating every second; any key returns
