@@ -136,7 +136,8 @@ c Calendar   t Transfer   o Settings
 - `mpremote` or Thonny connecting over USB also leaves to the REPL, so
   they get it at once (the screen says `REPL (USB host)`)
 - it draws straight into the screen's memory (`gfx.py`) instead of printing
-  through the terminal: the whole screen in ~70 ms, a move in ~17 ms
+  through the terminal: the whole screen in ~70 ms (~90
+  when it counts the free memory), a move in ~17 ms
 
 ### How it opens at power-on
 The official ClockworkPi firmware freezes its own `boot.py` and `main.py`
