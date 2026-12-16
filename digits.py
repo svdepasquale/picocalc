@@ -1,7 +1,7 @@
 """Big digits: Spleen (c) 2018-2026 Frederic Cambus, BSD 2-Clause (THIRD-PARTY.md).
 Made by tools/make_assets.py: change that, not this file."""
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 
 # (width, height, the characters it has, data), for gfx.digits()
 _MID = (

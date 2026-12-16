@@ -13,6 +13,8 @@
 #   test_os.py      pico_utils' OS layer: settings, power, idle
 #   test_music.py   music: WAV, conversion, playback on a DMA model, background
 #   test_http.py    pico_net
+#   test_home.py    home (Hue, Sonos), homelab, router
+#   test_speed.py   speed, batlog
 #   test_transfer.py  the transfer server
 #   test_cal.py     the calendar
 # Run one from the repo root with either interpreter:

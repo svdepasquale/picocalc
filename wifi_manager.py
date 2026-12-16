@@ -19,13 +19,14 @@ except ImportError:
 
 CREDENTIALS_FILE = "wifi_credentials.json"
 CONNECT_TIMEOUT_SECONDS = 8
+SWITCH_TIMEOUT_SECONDS = 15
 CONNECT_POLL_INTERVAL_MS = 300
 MENU_NETWORK_LIMIT = 9  # one key each
 WLAN_WARMUP_MS = 800
 SCAN_RETRY_COUNT = 2
 SCAN_RETRY_DELAY_MS = 1200
 MAX_CONNECT_CANDIDATES = 2
-WIFI_MANAGER_VERSION = "2026-12-16.1"
+WIFI_MANAGER_VERSION = "2026-12-16.2"
 _NETWORK_MODULE = None
 
 # wlan.status() in words, for the WiFi screen and failed connects: the rp2
@@ -437,6 +438,32 @@ JOIN_ROUND_GAP_MS = 4000  # before pass 2; each later gap is that much longer
 # one boot in four; a scan and a connect 20 s later always joined)
 NTP_RETRY_MS = 30000
 _JOIN = {}  # order, names: the pass; ssid, since: the try; round, wait: when to try
+def screen():
+    """The Wi-Fi app: the link, then connect, saved networks, the router."""
+    while True:
+        _screen_header("WiFi")
+        show_status()
+        pairs = (("c", "connect"), ("s", "saved networks"))
+        if _sta_wlan().isconnected():
+            pairs += (("r", "router"),)
+        _pu.footer(pairs + (("q", "back"),))
+        key = _read_key()
+        if key in ("q", "Q", "esc", "eof", "left"):
+            return
+        if key == "c":
+            _screen_header("WiFi")
+            print("")
+            ac()
+            _refresh_status()
+            _pu.wait_key()
+        elif key == "s":
+            saved_screen()
+        elif key == "r":
+            import router
+
+            router.show()
+
+
 LAST_JOIN = [None]  # (ticks_ms() when joined, pass) of the last background join
 _NTP = [0, 0]  # quiet NTP tries, ticks of the last
 
@@ -585,18 +612,53 @@ def saved():
 
 
 def saved_screen():
-    """The saved networks as a list: d forgets one."""
-    pos = 0
+    """The saved networks as a list: Enter joins one, d forgets one."""
+    pos = None
     while True:
         names = sorted(load_credentials().keys())
-        keys = (("\u2191\u2193", "choose"), ("d", "forget"), ("q", "back"))
-        key, pos = _pu.pick("Saved networks", [_clean(name) for name in names], None, keys, pos or 0)
-        if key == "d" and pos is not None:
+        here = get_connection_status()["ssid"]
+        if pos is None:
+            pos = names.index(here) if here in names else 0
+        keys = (("\u2191\u2193", "choose"), ("Enter", "join"), ("d", "forget"), ("q", "back"))
+        hints = ["connected" if name == here else "" for name in names]
+        key, pos = _pu.pick("Saved networks", [_clean(name) for name in names], hints, keys, pos or 0)
+        if key in ("enter", "right") and pos is not None:
+            if names[pos] != here:
+                _screen_header("WiFi")
+                print("")
+                if not join(names[pos]):
+                    _pu.wait_key()
+        elif key == "d" and pos is not None:
             if _pu.confirm("Forget this network?", _clean(names[pos])):
                 if not _forget(names[pos]):
                     _pu.wait_key()
         elif key in ("q", "Q", "esc", "eof", "left"):
             return
+
+
+def join(ssid):
+    """Leave the network in use for this saved one; back to it when that one
+    does not answer. True once connected to it."""
+    credentials = load_credentials()
+    if ssid not in credentials:
+        print("Not saved.")
+        return False
+    stop_join()
+    before = get_connection_status()["ssid"]
+    wlan = _sta_wlan(True)
+    print("Joining", _clean(ssid), "... (q stops)")
+    status = connect_to_wifi(wlan, ssid, credentials[ssid], SWITCH_TIMEOUT_SECONDS)
+    if status == _network_module().STAT_GOT_IP:
+        _joined(ssid)
+        return True
+    if status is not None:
+        print("No:", _status_text(status))
+    if before in credentials and before != ssid:
+        print("Back to", _clean(before))
+        if connect_to_wifi(wlan, before, credentials[before], SWITCH_TIMEOUT_SECONDS) == _network_module().STAT_GOT_IP:
+            print("Connected.")
+    _refresh_status()
+    return False
 
 
 def forget(name_or_index):
@@ -651,6 +713,7 @@ def help():
     print("st()     Connection status")
     print("saved()  Saved networks")
     print("forget(n) Forget a network")
+    print("join(name) Switch to a saved one")
     print("tip: import wifi_manager as w")
 
 

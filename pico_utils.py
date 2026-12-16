@@ -912,9 +912,9 @@ def wait_key(prompt=None, keys=(("any key", "back"),)):
     return key
 
 
-def confirm(question, detail=""):
+def confirm(question, detail="", timeout_ms=None):
     """Ask for a y in a box (or on a printed line): True for y, False for any
-    other key."""
+    other key, or for none in timeout_ms."""
     con = _CONSOLE[0]
     if con is not None:
         import gfx
@@ -926,7 +926,7 @@ def confirm(question, detail=""):
     else:
         print(question + (" " + detail if detail else "") + " y/n")
     try:
-        key = read_key()
+        key = read_key(timeout_ms)
     except KeyboardInterrupt:  # Ctrl+C cancels, as n does
         key = "esc"
     return key in ("y", "Y")
@@ -1489,6 +1489,8 @@ SETTINGS_DEFAULTS = {
     "wifi_sleep": True,  # Wi-Fi off after a minute of screen off in a key wait
     "autoconnect": True,  # the launcher joins a saved network at start
     "theme": "Ink",  # the screen's colours (themes.py)
+    "mhz": 150,  # the processor's clock (speed.py), set at start
+    "fast_screen": False,  # the panel's refresh at twice its pace (speed.py)
 }
 _SETTINGS = [None]
 

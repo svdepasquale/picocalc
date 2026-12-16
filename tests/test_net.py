@@ -230,6 +230,8 @@ def test_wifi_saved_forget():
         # the list forgets the row it asked about, also with a number for a name
         wifi_manager.save_credentials({"2": "p", "Home": "p"})
         left = [("d", 0), ("q", 0)]
+        status = wifi_manager.get_connection_status
+        wifi_manager.get_connection_status = lambda: {"ssid": "Home"}
         asked = []
         real = (pu.pick, pu.confirm)
         pu.pick = lambda *a: left.pop(0)
@@ -238,6 +240,7 @@ def test_wifi_saved_forget():
             wifi_manager.saved_screen()
         finally:
             pu.pick, pu.confirm = real
+            wifi_manager.get_connection_status = status
         check("the network confirmed is the one forgotten", (asked, wifi_manager.saved()), (["2"], ["Home"]))
         check("one no longer saved is not found", (wifi_manager._forget("2"), wifi_manager.saved()), (False, ["Home"]))
     finally:

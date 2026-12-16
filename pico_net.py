@@ -27,7 +27,7 @@ except ImportError:
     import json
 
 
-MODULE_VERSION = "2026-12-11.2"
+MODULE_VERSION = "2026-12-16.1"
 USER_AGENT = "PicoCalc"
 TIMEOUT = 15
 MAX_BYTES = 65536  # what .content reads at most
@@ -239,12 +239,58 @@ def redirect_headers(headers, old_url, new_url):
     return dict((k, v) for k, v in headers.items() if k.lower() not in CREDENTIAL_HEADERS)
 
 
+# Roots trusted for some hosts only, and the only one for them: (how the name
+# starts, how it ends, root).
+_HOST_ROOTS = (
+    # USERTrust ECC Certification Authority (P-384), until 2038-01-18
+    ("api.github.com", "api.github.com",
+        "MIICjzCCAhWgAwIBAgIQXIuZxVqUxdJxVt7NiYDMJjAKBggqhkjOPQQDAzCBiDELMAkGA1UE"
+        "BhMCVVMxEzARBgNVBAgTCk5ldyBKZXJzZXkxFDASBgNVBAcTC0plcnNleSBDaXR5MR4wHAYD"
+        "VQQKExVUaGUgVVNFUlRSVVNUIE5ldHdvcmsxLjAsBgNVBAMTJVVTRVJUcnVzdCBFQ0MgQ2Vy"
+        "dGlmaWNhdGlvbiBBdXRob3JpdHkwHhcNMTAwMjAxMDAwMDAwWhcNMzgwMTE4MjM1OTU5WjCB"
+        "iDELMAkGA1UEBhMCVVMxEzARBgNVBAgTCk5ldyBKZXJzZXkxFDASBgNVBAcTC0plcnNleSBD"
+        "aXR5MR4wHAYDVQQKExVUaGUgVVNFUlRSVVNUIE5ldHdvcmsxLjAsBgNVBAMTJVVTRVJUcnVz"
+        "dCBFQ0MgQ2VydGlmaWNhdGlvbiBBdXRob3JpdHkwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAQa"
+        "rFRaqfloI+d61SRvU8Za2EurxtW20eZzca7dnNYMYf3boIkDuAUU7FfO7l0/4iGzzvfUinng"
+        "o4N+LZfQYcTxmdwlkWOrfzCjtHDix6EznPO/LlxTsV+zfTJ/ijTjeXmjQjBAMB0GA1UdDgQW"
+        "BBQ64QmG1M8ZwpZ2dEl23OA1xmNjmjAOBgNVHQ8BAf8EBAMCAQYwDwYDVR0TAQH/BAUwAwEB"
+        "/zAKBggqhkjOPQQDAwNoADBlAjA2Z6EWCNzklwBBHU6+4WMBzzuqQhFkoJ2UOQIReVx7Hfpk"
+        "ue4WQrO/isIJxOzksU0CMQDpKmFHjFJKS04YcPbWRNZu9YO6bVi9JNlWSOrvxKJGgYhqOkbR"
+        "qZtNyWHa0V1Xahg="
+    ),
+    # Grafana Cloud's metrics: DigiCert Global Root G2 (RSA 2048), until 2038-01-15
+    ("prometheus-", ".grafana.net",
+        "MIIDjjCCAnagAwIBAgIQAzrx5qcRqaC7KGSxHQn65TANBgkqhkiG9w0BAQsFADBhMQswCQYD"
+        "VQQGEwJVUzEVMBMGA1UEChMMRGlnaUNlcnQgSW5jMRkwFwYDVQQLExB3d3cuZGlnaWNlcnQu"
+        "Y29tMSAwHgYDVQQDExdEaWdpQ2VydCBHbG9iYWwgUm9vdCBHMjAeFw0xMzA4MDExMjAwMDBa"
+        "Fw0zODAxMTUxMjAwMDBaMGExCzAJBgNVBAYTAlVTMRUwEwYDVQQKEwxEaWdpQ2VydCBJbmMx"
+        "GTAXBgNVBAsTEHd3dy5kaWdpY2VydC5jb20xIDAeBgNVBAMTF0RpZ2lDZXJ0IEdsb2JhbCBS"
+        "b290IEcyMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAuzfNNNx7a8myaJCtSnX/"
+        "RrohCgiN9RlUyfuI2/Ou8jqJkTx65qsGGmvPrC3oXgkkRLpimn7Wo6h+4FR1IAWsULecYxps"
+        "MNzaHxmx1x7e/dfgy5SDN67sH0NO3Xss0r0upS/kqbitOtSZpLYl6ZtrAGCSYP9PIUkY92eQ"
+        "q2EGnI/yuum06ZIya7XzV+hdG82MHauVBJVJ8zUtluNJbd134/tJS7SsVQepj5WztCO7TG1F"
+        "8PapspUwtP1MVYwnSlcUfIKdzXOS0xZKBgyMUNGPHgm+F6HmIcr9g+UQvIOlCsRnKPZzFBQ9"
+        "RnbDhxSJITRNrw9FDKZJobq7nMWxM4MphQIDAQABo0IwQDAPBgNVHRMBAf8EBTADAQH/MA4G"
+        "A1UdDwEB/wQEAwIBhjAdBgNVHQ4EFgQUTiJUIBiV5uNu5g/6+rkS7QYXjzkwDQYJKoZIhvcN"
+        "AQELBQADggEBAGBnKJRvDkhj6zHd6mcY1Yl9PMWLSn/pvtsrF9+wX3N3KjITOYFnQoQj8kVn"
+        "NeyIv/iPsGEMNKSuIEyExtv4NeF22d+mQrvHRAiGfzZ0JFrabA0UWTW98kndth/Jsw1HKj2Z"
+        "L7tcu7XUIOGZX1NGFdtom/DzMNU+MeKNhJ7jitralj41E6Vf8PlwUHBHQRFXGU7Aj64GxJUT"
+        "Fy8bJZ918rGOmaFvE7FBcf6IKshPECBV1/MUReXgRPTqh5Uykw7+U0b6LJ3/iyK5S9kJRaTe"
+        "pLiaWN0bfVKfjllDiIGknibVb63dDcY3fe0Dkhvld1927jyNxF1WW6LZZm6zNTflMrY="
+    ),
+)
+
+
 # ── connection ──────────────────────────────────
 
 
-def _roots():
+def _roots(host):
     import binascii
 
+    host = host.lower()
+    for start, end, root in _HOST_ROOTS:
+        if host.startswith(start) and host.endswith(end):
+            return [binascii.a2b_base64(root)]
     return [binascii.a2b_base64(text) for text in _ROOTS]
 
 
@@ -269,7 +315,7 @@ def _wrap(sock, host, verify):
     ctx = tls.SSLContext(tls.PROTOCOL_TLS_CLIENT)
     if verify:
         ctx.verify_mode = tls.CERT_REQUIRED
-        for der in _roots():
+        for der in _roots(host):
             ctx.load_verify_locations(der)  # positional: the device rejects cadata=
     else:
         ctx.verify_mode = tls.CERT_NONE
@@ -394,9 +440,42 @@ def read_head(raw):
         colon = line.find(b":")
         if colon > 0:
             headers[_text(line[:colon]).strip().lower()] = _text(line[colon + 1 :]).strip()
-    if "chunked" in headers.get("transfer-encoding", "").lower():
-        raise ValueError("chunked responses not supported")
     return status, reason, headers
+
+
+class _Chunked:
+    # A body sent in chunks, read as one that is not: HTTP/1.0 was asked for,
+    # but some devices (a Sonos) answer in 1.1 all the same.
+
+    def __init__(self, raw):
+        self.raw = raw
+        self.left = 0  # of the chunk being read
+        self.ended = False
+
+    def readinto(self, buf):
+        if self.ended:
+            return 0
+        if not self.left:
+            line = self.raw.readline(64)
+            if line in (b"\r\n", b"\n"):  # the end of the chunk before
+                line = self.raw.readline(64)
+            try:
+                self.left = int(line.split(b";")[0], 16)
+            except ValueError:
+                raise ValueError("bad chunk")
+            if self.left <= 0:
+                self.ended = True
+                return 0
+        n = self.raw.readinto(memoryview(buf)[: min(len(buf), self.left)])
+        self.left -= n or 0
+        return n
+
+    def read(self, size):
+        buf = bytearray(size)
+        return bytes(buf[: self.readinto(buf) or 0])
+
+    def close(self):
+        self.raw.close()
 
 
 # ── requests ────────────────────────────────────
@@ -450,6 +529,8 @@ def request(method, url, data=None, json=None, headers=None, timeout=TIMEOUT, ve
         except BaseException:
             raw.close()
             raise
+        if "chunked" in got.get("transfer-encoding", "").lower():
+            raw = _Chunked(raw)
         location = got.get("location")
         if status not in (301, 302, 303, 307, 308) or not location:
             return Response(raw, status, reason, got, max_bytes)
@@ -468,6 +549,40 @@ def request(method, url, data=None, json=None, headers=None, timeout=TIMEOUT, ve
             raise ValueError("refused: redirect with a body to " + split_url(new_url)[1])
         url = new_url
     raise ValueError("too many redirects")
+
+
+def soap(url, service, action, arguments=(), timeout=5):
+    """Call a UPnP action (a router's, a speaker's): the answer's XML as text.
+    arguments: (name, value) pairs. OSError when it answers with an error."""
+    body = "".join(["<{0}>{1}</{0}>".format(name, value) for name, value in arguments])
+    body = (
+        '<?xml version="1.0"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"'
+        ' s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body>'
+        '<u:{0} xmlns:u="{1}">{2}</u:{0}></s:Body></s:Envelope>'
+    ).format(action, service, body)
+    headers = {"Content-Type": 'text/xml; charset="utf-8"', "SOAPAction": '"{}#{}"'.format(service, action)}
+    response = request("POST", url, data=body, headers=headers, timeout=timeout, max_bytes=16384)
+    try:
+        if response.status_code != 200:
+            raise OSError("HTTP {}".format(response.status_code))
+        return response.text
+    finally:
+        response.close()
+
+
+def xml_value(text, name):
+    """What the first <name> of some XML holds, "" if there is none. Entities
+    stay as they are."""
+    start = text.find("<" + name)
+    while start >= 0 and text[start + len(name) + 1 : start + len(name) + 2] not in (">", " "):
+        start = text.find("<" + name, start + 1)
+    if start < 0:
+        return ""
+    start = text.find(">", start) + 1
+    if start == 0 or text[start - 2 : start] == "/>":
+        return ""
+    end = text.find("</" + name + ">", start)
+    return text[start:end] if end >= 0 else ""
 
 
 def get(url, **kwargs):

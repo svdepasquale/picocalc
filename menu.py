@@ -20,7 +20,7 @@ from pico_utils import settings as _settings, ticks_diff as _ticks_diff, ticks_m
 from pico_utils import BLACK, BBLUE, BCYAN, BGREEN, BLUE, BMAGENTA, BRED, BWHITE, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-16.2"
+MODULE_VERSION = "2026-12-16.3"
 LOW_MEMORY = 60000  # below this, idle apps are unloaded before opening another
 # News's digests want more: below this, idle apps go before they load. On the
 # device (2026-12-11) the load kept every text from 265 KB free, went titles
@@ -32,6 +32,9 @@ READY_MS = [None]  # ticks_ms() when the menu was first drawn
 _BACK = ("q", "Q", "esc", "eof")
 _APP_MODULES = (
     "wifi_manager",
+    "router",
+    "homelab",
+    "home",
     "ai_chat",
     "rss_news",
     "weather",
@@ -93,23 +96,15 @@ def _choose(title, body, keys):
 
 
 def _wifi():
-    w = _load("wifi_manager")
-    while True:
-        key = _choose(
-            "WiFi",
-            w.show_status,
-            (("c", "connect"), ("s", "saved networks")),
-        )
-        if key is None:
-            return
-        if key == "c":
-            _screen_header("WiFi")
-            print("")
-            w.ac()
-            _refresh_status()
-            _wait_key()
-        elif key == "s":
-            w.saved_screen()
+    _load("wifi_manager").screen()
+
+
+def _homelab():
+    _load("homelab").show()
+
+
+def _home():
+    _load("home").show()
 
 
 def _ai():
@@ -294,10 +289,6 @@ def _transfer():
 # ── hints: one cheap line of state next to some apps ──
 
 
-def _hint_wifi():
-    return "on" if _wifi_connected() else "off"
-
-
 def _hint_ai():
     config = _load_json("ai_config.json") or {}
     if config.get("endpoint"):
@@ -369,17 +360,6 @@ def _hint_calendar():
     return "{} {} {}".format(_DAYS[t[6]][:3], t[2], _MONTHS[t[1] - 1][:3])
 
 
-def _hint_transfer():
-    if not _wifi_connected():
-        return "needs Wi-Fi"
-    try:
-        import network
-
-        return network.WLAN(network.STA_IF).ifconfig()[0]
-    except Exception:
-        return ""
-
-
 def _hint_settings():
     seconds = _settings()["sleep_s"]
     if not seconds:
@@ -389,7 +369,7 @@ def _hint_settings():
 
 # key, icon, its colour, name, what opens it, its hint
 _APPS = (
-    ("1", icons.WIFI, BBLUE, "WiFi", _wifi, _hint_wifi),
+    ("1", icons.SERVER, BBLUE, "Homelab", _homelab, None),
     ("2", icons.CHAT, BMAGENTA, "AI chat", _ai, _hint_ai),
     ("3", icons.NEWS, BYELLOW, "News", _news, None),
     ("4", icons.WEATHER, BCYAN, "Weather", _weather, _hint_weather),
@@ -403,27 +383,29 @@ _APPS = (
     ("a", icons.APPS, BBLUE, "Apps", _apps, _hint_apps),
     ("g", icons.GAMES, BMAGENTA, "Games", _games, _hint_games),
     ("c", icons.CALENDAR, BRED, "Calendar", _calendar, _hint_calendar),
-    ("t", icons.TRANSFER, BBLUE, "Transfer", _transfer, _hint_transfer),
+    ("h", icons.HOME, BYELLOW, "Home", _home, None),
     ("o", icons.SETTINGS, BCYAN, "Settings", _setup, _hint_settings),
 )
 _KEY_INDEX = dict((app[0], i) for i, app in enumerate(_APPS))
+# Keys without a tile: both are opened from another app too (Settings, Files).
+_SHORTCUTS = {"w": ("WiFi", _wifi), "t": ("Transfer", _transfer)}
 _ABOUT = {
-    "1": "Join a saved network or scan for a new one, forget old ones. The menu joins a saved network by itself at start.",
+    "1": "Your machines, a cluster's gauges and alerts, GitHub's pull requests and checks. Wakes a computer over the network.",
     "2": "Ask Claude (Opus unless you pick another) or a server on your network. Answers appear as they are written.",
-    "3": "Headlines from your RSS feeds and Miniflux. With a digest category set, it opens on the day's digests.",
+    "3": "Digests and unread entries from Miniflux, and your own RSS feeds. The digests stay on the card, to read offline.",
     "4": "Weather now and for the next days from Open-Meteo, for the city you choose.",
     "5": "Notes and todos kept on flash: add them, tick them off, clear the done ones.",
     "6": "Scientific calculator: trig, logs, conversions. Start a line with +5 or *2 to go on from the last result.",
     "7": "The keyboard turns into a piano on the speakers: z to m play the notes, s d g h j the sharps.",
     "8": "Clock set from the internet, a big live clock, a stopwatch and a countdown that beeps.",
     "9": "Memory, flash, battery, Wi-Fi and uptime at a glance, plus a key test and the colour chart.",
-    "0": "Browse the flash and the SD card: read text files, edit them, run .py files, delete.",
+    "0": "The SD card's files: read texts of any size, edit, run, delete. t: swap files with a computer over Wi-Fi.",
     "m": "WAV files from the SD card on the speakers or the headphones. MP3s: convert them with tools/to_wav.sh.",
     "a": "Your own programs: every .py file in /sd/apps shows up here and runs with one key.",
     "g": "Snake, Tetris and Space Raid, a shooter like the old Nokia's Space Impact. Best scores stay on the SD card.",
     "c": "The month with week numbers; Sundays and Italian holidays in red, Easter included.",
-    "t": "Files between a computer and the SD card over Wi-Fi: open the address shown in a browser, type the PIN.",
-    "o": "Colours, screen and keyboard light, when the screen goes off, Wi-Fi at start, switching off.",
+    "h": "The Hue lights room by room and the Sonos speaker: on and off, light, volume, the next track.",
+    "o": "Wi-Fi networks, colours, lights, the processor's speed, when the screen goes off, switching off.",
 }
 
 
@@ -557,10 +539,13 @@ def _hints():
     return out
 
 
-def _launch(index):
+def _launch(name, show):
     gfx.app()  # what the app prints is drawn by gfx's console
+    log = sys.modules.get("batlog")
+    if log is not None:
+        log.app(name)
     try:
-        _APPS[index][4]()
+        show()
     except KeyboardInterrupt:
         pass
     except MemoryError:
@@ -570,6 +555,25 @@ def _launch(index):
     except Exception as error:
         print("Error:", _clean(error))
         _wait_key()
+    if log is not None:
+        log.app("menu")
+
+
+def _start_work():
+    # The saved speed (a text when it was given up) and the battery's log.
+    said = ""
+    current = _settings()
+    try:
+        import batlog
+
+        batlog.start()
+        if current["fast_screen"] or current["mhz"] != 150:
+            import speed
+
+            said = speed.start()
+    except Exception as error:
+        said = _clean(error)
+    return said
 
 
 def _autoconnect():
@@ -593,18 +597,20 @@ def run(connect=True):
     gfx.begin()
     note = ""
     try:
-        _loop(connect)
+        _loop(connect, _start_work())
     except _HostTakeover:
         note = " (USB host)"
     finally:
         _screen_on()  # a REPL needs a screen
+        if "speed" in sys.modules:
+            sys.modules["speed"].settle()  # left on purpose: not a bad start
         if _music_playing():
             sys.modules["music"].background_stop()  # nothing pumps it at the REPL
         gfx.end()  # never leave the REPL on the console
     print("REPL{}. Menu: import go".format(note))
 
 
-def _loop(connect):
+def _loop(connect, said=""):
     if connect:
         _autoconnect()
     selected = 0
@@ -621,6 +627,12 @@ def _loop(connect):
             minute = _minute()
             if READY_MS[0] is None:
                 READY_MS[0] = titled  # ticks start at 0 at power-on: the boot time
+            if said:
+                gfx.box([_clean(line) for line in _wrap_text(said, 40)], (("Enter", "ok"),), BYELLOW)
+                said = ""
+                _read_key()
+                redraw = True
+                continue
         try:
             key = _read_key(WAIT_MS)
         except KeyboardInterrupt:
@@ -647,10 +659,16 @@ def _loop(connect):
             index = selected
         elif key in _KEY_INDEX:
             index = _KEY_INDEX[key]
+        elif key in _SHORTCUTS:
+            _launch(*_SHORTCUTS[key])
+            hints = _hints()
+            status = _status_version()
+            redraw = True
+            continue
         else:
             continue
         selected = index
-        _launch(index)
+        _launch(_APPS[index][3], _APPS[index][4])
         hints = _hints()
         status = _status_version()
         redraw = True

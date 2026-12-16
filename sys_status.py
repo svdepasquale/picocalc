@@ -12,7 +12,7 @@ from pico_utils import GREEN, YELLOW, RED, GREY, BWHITE, BLACK, WHITE
 from pico_utils import BCYAN, BGREEN, BMAGENTA, BRED, BYELLOW
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 KEY_LOG = "keylog.txt"
 KEY_LOG_MAX = 16384
 KEY_LOG_BATCH = 20  # keys per write to keylog.txt: one flash write per batch, not per key
@@ -179,6 +179,13 @@ def _bright(fraction):
     return BGREEN if fraction < 0.7 else BYELLOW if fraction < 0.9 else BRED
 
 
+def _time_left():
+    # from the log the launcher keeps on the card, once it has seen enough
+    log = sys.modules.get("batlog")
+    minutes = log.left() if log is not None else None
+    return "" if minutes is None else ", about {}h {:02d}m left".format(minutes // 60, minutes % 60)
+
+
 def _draw_info(gfx):
     import icons
 
@@ -193,7 +200,7 @@ def _draw_info(gfx):
     if bat is not None:
         level, charging = bat
         color = BGREEN if level > 40 else BYELLOW if level > 15 else BRED
-        words = "{}%{}".format(level, " charging" if charging else "")
+        words = "{}%{}".format(level, " charging" if charging else _time_left())
         _gauge(gfx, 126, icons.BATTERY, BGREEN, "Battery", words, level / 100, color)
     ssid = address = ""
     try:

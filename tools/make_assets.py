@@ -15,7 +15,7 @@ import os
 import re
 import sys
 
-VERSION = "2026-12-16.1"
+VERSION = "2026-12-16.2"
 
 # 24x24 icons: the name in icons.py, the Pixelarticons file
 ICONS = (
@@ -51,9 +51,13 @@ ICONS = (
     ("BATTERY", "battery-full"),
     ("CHIP", "database"),
     ("LOCK", "lock"),
+    ("SERVER", "server"),
+    ("HOME", "home"),
+    ("LIGHT", "lightbulb"),
+    ("GITHUB", "github"),
 )
 
-# Drawn here: 24x24 weather icons Pixelarticons lacks, on the same 2-pixel
+# Drawn here: 24x24 icons Pixelarticons lacks, on the same 2-pixel
 # grid (12x12 cells, doubled), and 12x12 status icons (one pixel a cell).
 DRAWN = {
     "RAIN": (
@@ -127,6 +131,20 @@ DRAWN = {
         "............",
     ),
 }
+DRAWN["SPEAKER"] = (
+    "............",
+    "..########..",
+    "..#......#..",
+    "..#..##..#..",
+    "..#..##..#..",
+    "..#......#..",
+    "..#.####.#..",
+    "..#.#..#.#..",
+    "..#.#..#.#..",
+    "..#.####.#..",
+    "..########..",
+    "............",
+)
 SMALL_ICONS = {
     "S_WIFI": (
         "............",

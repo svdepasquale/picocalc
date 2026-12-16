@@ -413,7 +413,7 @@ def test_settings_and_boxes():
     real = themes.apply
     themes.apply = applied.append
     try:
-        screen("settings", st.show, None, ("right", "right", "left", "q"))
+        screen("settings", st.show, None, ("down", "right", "right", "left", "q"))
     finally:
         themes.apply = real
         unswap(st, saved)
@@ -422,6 +422,77 @@ def test_settings_and_boxes():
     check("and is kept", store["theme"], names[1])
     screen("a long question", lambda: pu.confirm("Delete this file?", LONG[:46]), None, ("n",))
     screen("a game's box", lambda: gfx.box((("Game over", 9), ("Score 9999999", 7)), (("Enter", "again"), ("q", "back"))))
+
+
+def test_speed_dial():
+    import settings as st
+
+    store = dict(pu.SETTINGS_DEFAULTS)
+    asked = []
+    changed = {"_settings": lambda: store, "_set_setting": lambda k, v: store.update({k: v})}
+    changed["_confirm"] = lambda *a: asked.append(a[0]) and False
+    saved = swap(st, changed)
+    real = st.speed.apply
+    st.speed.apply = lambda mhz, fast: True
+    try:
+        texts = screen("the dial", st.speed_screen, st, ("right", "right", "right", "right", "right", "right", "left", "f", "q"))
+        check("it stops at the end, then one down", store["mhz"], 190)
+        check("each number drawn", [t for t in (b"150", b"200") if t in words(texts)], [b"150", b"200"])
+        check("the faster picture is asked about, and goes back", (asked, store["fast_screen"]), (["Is the picture clean?"], False))
+        screen("standard", st.speed_screen, st, ("s", "q"))
+        check("back as made", store["mhz"], 150)
+        st.speed.apply = lambda mhz, fast: False
+        screen("music on", st.speed_screen, st, ("right", "q"))
+        check("refused with the music on", (store["mhz"], asked[-1]), (150, "Stop the music first"))
+    finally:
+        st.speed.apply = real
+        unswap(st, saved)
+
+
+def test_home_and_homelab():
+    import home
+    import homelab
+    import router
+
+    config = {"sonos": {"host": "10.0.0.2", "name": LONG}, "hue": {"host": "10.0.0.3", "user": "k"}}
+    rooms = [[str(i), LONG[i:], i % 2 == 0, 100, "Room"] for i in range(11)]
+    saved = swap(home, {"_config": lambda: config, "_check_wifi": lambda: True, "rooms": lambda hue: rooms, "_confirm": lambda *a: False})
+    try:
+        for sonos in (("PLAYING", LONG, LONG, 100), ("STOPPED", "", "", 0)):
+            home.playing = lambda host: sonos
+            screen("home", home.show, home, ("down", "right", "down", "down", "down", "down", "down", "up", "left", "0", "q"))
+        home.rooms = lambda hue: []
+        screen("home without rooms", home.show, home, ("down", "q"))
+    finally:
+        unswap(home, saved)
+    config = {"boxes": [{"name": LONG, "host": "a", "mac": "x"}] * 3, "metrics": {"url": "u"}, "github": {"token": "t"}}
+    pulls = [(LONG, 12345, LONG, state) for state in ("SUCCESS", "FAILURE", "PENDING", "")]
+    saved = swap(homelab, {"load_json": lambda path: config, "_check_wifi": lambda: True, "box_up": lambda *a: True, "_poll_key": lambda: None})
+    real = (homelab.metrics, homelab.github)
+    try:
+        for values, github in (([100, 75.5, 0, 0, 12, None], (99, pulls, [LONG])), ([None] * 6, (0, [], []))):
+            homelab.metrics = lambda c: values
+            homelab.github = lambda c: github
+            homelab._STATE.clear()
+            screen("homelab", homelab.show, homelab, ("q",))
+
+        def fails(c):
+            raise ValueError(LONG)
+
+        homelab.metrics = homelab.github = fails
+        homelab._STATE.clear()
+        screen("homelab, no answer", homelab.show, homelab, ("r", "q"))
+    finally:
+        homelab.metrics, homelab.github = real
+        homelab._STATE.clear()
+        unswap(homelab, saved)
+    states = {"line": lambda h: (True, 10**8, LONG[:20], 10**9, 10**8), "model": lambda h: LONG[:30], "gateway": lambda: "10.0.0.1"}
+    states.update({"traffic": lambda h: (10**9, 0), "_check_wifi": lambda: True})
+    saved = swap(router, states)
+    try:
+        screen("router", router.show, router, (None, "q"))
+    finally:
+        unswap(router, saved)
 
 
 def test_launcher_tiles():

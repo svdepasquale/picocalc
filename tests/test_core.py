@@ -329,7 +329,8 @@ def test_menu_imports():
 
     check("menu apps", len(menu._APPS), 16)
     check("one key each", len(menu._KEY_INDEX), len(menu._APPS))
-    check("new keys", [menu._KEY_INDEX[k] for k in ("0", "m", "a", "g", "c", "t", "o")], [9, 10, 11, 12, 13, 14, 15])
+    check("new keys", [menu._KEY_INDEX[k] for k in ("1", "0", "m", "a", "g", "c", "h", "o")], [0, 9, 10, 11, 12, 13, 14, 15])
+    check("Wi-Fi and Transfer keep a key", [k in menu._KEY_INDEX for k in menu._SHORTCUTS], [False, False])
     check("every app described", sorted(menu._ABOUT), sorted(app[0] for app in menu._APPS))
     long = [k for k, about in menu._ABOUT.items() if len(menu._wrap_text(about, menu._TEXT_COLS)) > menu._PANEL_TEXT]
     check("every description fits its panel", long, [])
