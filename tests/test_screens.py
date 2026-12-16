@@ -210,13 +210,12 @@ def test_clock():
             unswap(c, saved_time)
             unswap(gfx, saved_fill)
         check("the full bar is cleared", (54, 118, 212, 6, pu.BLACK) in fills, True)
-        for secs in (5, 3599, 99 * 3600 + 59):
-            screen("countdown {}".format(secs), lambda: check("q stops it", c.countdown(secs), False), c, (None, "q"))
+        for secs in (5, 3599, 86400):
+            screen("countdown {}".format(secs), lambda: check("q stops it", c.countdown(secs), None), c, (None, "q"))
         screen("countdown left running", lambda: check("b leaves it", c.countdown(90), None), c, (None, "b"))
         check("it goes on", 80 < (c.countdown_left() or 0) <= 90, True)
-        screen("and back to it", lambda: check("q stops it there", c.countdown_again(), False), c, ("q",))
-        check("stopped", c.countdown_left(), None)
-        pu.remove_service(c._ring)
+        screen("and back to it", lambda: check("q stops it there", c.countdown_again(), None), c, ("q",))
+        check("stopped, its alarm too", (c.countdown_left(), pu._ALARM[0]), (None, None))
     finally:
         unswap(c, saved)
     if pu.drawn() is None:
@@ -435,7 +434,8 @@ def test_speed_dial():
     store = dict(pu.SETTINGS_DEFAULTS)
     asked = []
     changed = {"_settings": lambda: store, "_set_setting": lambda k, v: store.update({k: v})}
-    changed["_confirm"] = lambda *a: asked.append(a[0]) and False
+    changed["_confirm"] = lambda *a: asked.append((a[0], store["fast_screen"])) and False
+    changed["_notice"] = lambda *a: asked.append(a[0])
     saved = swap(st, changed)
     real = st.speed.apply
     st.speed.apply = lambda mhz, fast: True
@@ -443,7 +443,12 @@ def test_speed_dial():
         texts = screen("the dial", st.speed_screen, st, ("right", "right", "right", "right", "right", "right", "left", "f", "q"))
         check("it stops at the end, then one down", store["mhz"], 190)
         check("each number drawn", [t for t in (b"150", b"200") if t in words(texts)], [b"150", b"200"])
-        check("the faster picture is asked about, and goes back", (asked, store["fast_screen"]), (["Is the picture clean?"], False))
+        want = [("Is the picture clean?", False)]  # asked before it is saved
+        check("the faster picture is asked about, and goes back", (asked, store["fast_screen"]), (want, False))
+        del asked[:]
+        store.update({"fast_screen": True, "mhz": 150})
+        screen("faster with the fast screen on", st.speed_screen, st, ("right", "left", "q"))
+        check("asked again at a higher speed", (asked, store["fast_screen"], store["mhz"]), ([("Is the picture clean?", True)], False, 150))
         screen("standard", st.speed_screen, st, ("s", "q"))
         check("back as made", store["mhz"], 150)
         st.speed.apply = lambda mhz, fast: False
@@ -452,6 +457,24 @@ def test_speed_dial():
     finally:
         st.speed.apply = real
         unswap(st, saved)
+
+
+def test_speed_given_up():
+    import menu
+
+    screen("what the launcher says then", lambda: pu.notice("The last starts at 200 MHz did not get here: back to 150 MHz."), None, ("enter",))
+    changed = {"_start_work": lambda: LONG, "_autoconnect": lambda: None, "_hints": lambda: [""] * 16}
+    changed.update({"_ensure_screen": lambda: None, "_apply_settings": lambda: None})
+    saved = swap(menu, changed)
+    said = []
+    real = menu._notice
+    menu._notice = lambda text: said.append(text)
+    try:
+        screen("and the menu opens", lambda: menu._loop(False, "gone back"), menu, ("q",))
+        check("said once", said, ["gone back"])
+    finally:
+        menu._notice = real
+        unswap(menu, saved)
 
 
 def test_home_and_homelab():
@@ -475,7 +498,7 @@ def test_home_and_homelab():
     saved = swap(homelab, {"load_json": lambda path: config, "_check_wifi": lambda: True, "box_up": lambda *a: True, "_poll_key": lambda: None})
     real = (homelab.metrics, homelab.github)
     try:
-        for values, github in (([100, 75.5, 0, 0, 12, None], (99, pulls, [LONG])), ([None] * 6, (0, [], []))):
+        for values, github in (([100, 75.5, 0, 0, 12, None], (99, pulls, [LONG], True)), ([None] * 6, (0, [], [], False))):
             homelab.metrics = lambda c: values
             homelab.github = lambda c: github
             homelab._STATE.clear()

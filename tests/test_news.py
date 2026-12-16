@@ -438,6 +438,16 @@ def test_note_in_the_editor():
         check("a title of its own stays", (note[0]["t"], note[0]["b"]), ("A title", "other"))
         text[0] = None
         check("left as it was", (notes._edit_screen(0), note[0]["b"]), (True, "other"))
+        text[0] = "y" * 900
+        waited = []
+        real_wait = notes._wait_key
+        notes._wait_key = lambda *a: waited.append(1)
+        try:
+            notes._act("e", 0)
+        finally:
+            notes._wait_key = real_wait
+        check("a note that was cut waits to say so", (len(note[0]["b"]), waited), (notes.MAX_NOTE_CHARS, [1]))
+        note[0]["b"] = "other"
         text[0] = ""
         check("never empty", (notes._edit_screen(0), note[0]["b"]), (False, "other"))
     finally:

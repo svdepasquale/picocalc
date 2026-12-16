@@ -66,6 +66,7 @@ def test_find_hue():
         ([{"internalipaddress": "203.0.113.9"}], None),  # not at home: no key goes there
         ([{"internalipaddress": "10.0.0.9/../x"}], None),
         ([{}], None),
+        (["x"], None),
     )
     for found, want in cases:
         net = Net(found)
@@ -219,7 +220,112 @@ def test_keys_on_a_room():
         unswap(home, saved)
 
 
+def test_search():
+    # r finds what is missing; it never costs the bridge's key
+    hue = {"host": "10.0.0.3", "user": "key"}
+    sonos = {"host": "10.0.0.2", "name": "Room"}
+    state = {"bridge": "10.0.0.9", "speakers": ["10.0.0.2"], "user": "new"}
+    kept = []
+    said = []
+
+    def find_hue():
+        if state["bridge"] is None:
+            raise OSError(-2)
+        return state["bridge"]
+
+    def playing(host):
+        return ("GROUPED" if host.endswith("4") else "STOPPED", "", "", 5)
+
+    def rooms(h):
+        if state["trouble"]:
+            raise (ValueError if state["trouble"] == "unpaired" else OSError)(state["trouble"])
+        return []
+
+    changed = {"find_hue": find_hue, "find_sonos": lambda: state["speakers"], "speaker_name": lambda h: "R" + h[-1]}
+    changed.update({"playing": playing, "rooms": rooms, "_notice": lambda *a: said.append(a[0])})
+    changed.update({"save_json": lambda path, c: kept.append(dict(c)), "_pair_screen": lambda h: state["user"]})
+    changed.update({"_screen_header": lambda *a: None, "_footer": lambda *a: None})
+    changed["_select_list"] = lambda title, names: names.index("R5") if "R5" in names else 0
+    saved = swap(home, changed)
+
+    def search(config, trouble, place=1):
+        state["trouble"] = trouble
+        s = home._Screen(config)
+        s.look()
+        s.place = place
+        state["trouble"] = ""
+        s.search()
+        return config
+
+    try:
+        got = search({"hue": dict(hue), "sonos": sonos}, "no answer")
+        check("the bridge moved: same key", got["hue"], {"host": "10.0.0.9", "user": "key"})
+        state["bridge"] = None
+        got = search({"hue": dict(hue), "sonos": sonos}, "no answer")
+        check("not found: nothing lost", (got["hue"], said[-1]), (hue, "No Hue bridge answers on this network"))
+        state["bridge"] = "10.0.0.9"
+        got = search({"hue": dict(hue), "sonos": sonos}, "unpaired")
+        check("forgotten by the bridge: a new key", got["hue"], {"host": "10.0.0.3", "user": "new"})
+        state["user"] = None
+        got = search({"sonos": sonos}, "")
+        check("button not pressed: the bridge is kept", (got["hue"], said[-1]), ({"host": "10.0.0.9"}, "Not paired"))
+        s = home._Screen(got)
+        s.look()
+        check("and the screen says so", s.trouble, "not paired")
+        state["speakers"] = ["10.0.0.4", "10.0.0.2", "10.0.0.5"]
+        got = search({"hue": hue, "sonos": sonos}, "", 0)
+        check("another speaker picked, no follower", got["sonos"], {"host": "10.0.0.5", "name": "R5"})
+        state["speakers"] = []
+        got = search({"hue": hue, "sonos": sonos}, "", 0)
+        check("none answers: the old one stays", got["sonos"], sonos)
+    finally:
+        unswap(home, saved)
+
+
+def test_look_again():
+    asked = []
+    now = [0]
+
+    def playing(host):
+        asked.append(now[0])
+        raise OSError(110)
+
+    saved = swap(home, {"playing": playing, "_ticks_ms": lambda: now[0]})
+    try:
+        s = home._Screen({"sonos": {"host": "h", "name": "n"}})
+        s.look()
+        for now[0] in (5000, 10000, home.RETRY_MS, home.RETRY_MS + 5000):
+            s.look(True)
+        check("one that is off is asked once a minute", asked, [0, home.RETRY_MS])
+        s.look()
+        check("or when told to", len(asked), 3)
+    finally:
+        unswap(home, saved)
+
+
+def test_nothing_to_press():
+    s = home._Screen({"hue": HUE})
+    s.place = 1
+    for key in ("enter", "+", "-"):
+        s.press(key)
+    check("no room, no error", s.rooms, [])
+
+
 # ── homelab ─────────────────────────────────────
+
+
+def test_stray_keys():
+    # a key held from the launcher does not stop the loading
+    pressed = [" ", "1", "q"]
+    config = {"boxes": [{"host": "a"}, {"host": "b", "port": "x"}], "github": {"token": "t"}}
+    saved = swap(homelab, {"box_up": lambda h, p: True, "_poll_key": lambda: pressed.pop(0), "github": lambda c: (0, [], [], True)})
+    try:
+        screen = homelab._Screen(config, None)
+        check("q does, with the rest there", (screen.look(), sorted(homelab._STATE)), ("q", ["boxes", "github"]))
+        check("a port that is no number", homelab._STATE["boxes"], {0: True, 1: False})
+    finally:
+        homelab._STATE.clear()
+        unswap(homelab, saved)
 
 
 def test_wake_packet():
@@ -231,7 +337,7 @@ def test_wake_packet():
 
 
 def test_metrics():
-    rows = [{"metric": {"p": str(i)}, "value": [1, v]} for i, v in ((0, "12.5"), (3, "2"), (4, "NaN"), (9, "1"))]
+    rows = [{"metric": {"p": str(i)}, "value": [1, v]} for i, v in ((0, "12.5"), (1, "+Inf"), (3, "2"), (4, "NaN"), (9, "1"))]
     net = Net({"data": {"result": rows}})
     saved = swap(homelab, {"_http_module": lambda: net})
     config = {"metrics": {"url": "https://m.example/api/prom/", "user": "1", "token": "t"}}
@@ -262,17 +368,22 @@ def test_github():
     def repo(name, state):
         return {"name": name, "defaultBranchRef": {"target": {"statusCheckRollup": state and {"state": state}}}}
 
+    blind = {"data": {"search": {"issueCount": 1, "nodes": [_pull("one", None)]}, "viewer": {"repositories": {"nodes": [repo("a", None)]}}}}
     answer = {
         "data": {
             "search": {"issueCount": 3, "nodes": [_pull("one", "SUCCESS"), _pull("two", None), {}]},
             "viewer": {"repositories": {"nodes": [repo("a", "FAILURE"), repo("b", None), {"name": "c", "defaultBranchRef": None}]}},
         }
     }
-    net = Net(answer, {"errors": [{"message": "Bad \x1b[2Jthing"}]})
+    partial = dict(answer)
+    partial["errors"] = [{"message": "not for this token"}]
+    net = Net(answer, blind, partial, {"errors": [{"message": "Bad \x1b[2Jthing"}]})
     saved = swap(homelab, {"_http_module": lambda: net})
     try:
-        count, pulls, failed = homelab.github({"github": {"token": "t"}})
-        check("counted", (count, failed), (3, ["a"]))
+        count, pulls, failed, readable = homelab.github({"github": {"token": "t"}})
+        check("counted", (count, failed, readable), (3, ["a"], True))
+        check("no check seen is not all fine", homelab.github({"github": {"token": "t"}})[3], False)
+        check("nor is half an answer", homelab.github({"github": {"token": "t"}})[3], False)
         check("the pull requests", [(p[0], p[1], p[3]) for p in pulls], [("one", 7, "SUCCESS"), ("two", 7, "")])
         check("no control codes from a title", "\x1b" in pulls[0][2], False)
         try:

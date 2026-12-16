@@ -15,6 +15,7 @@ from pico_utils import BCYAN, BGREEN, BLUE, BRED, BWHITE, BYELLOW, GREY
 MODULE_VERSION = "2026-12-16.1"
 PORT = 49000
 REFRESH_MS = 3000  # how often the router's own figures move
+LINE_TURNS = 20  # the line itself is asked again every so many readings
 HISTORY = 71  # readings in the graph, three and a half minutes
 _LINK = "urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1"
 _IP = "urn:schemas-upnp-org:service:WANIPConnection:1"
@@ -87,15 +88,23 @@ def since(seconds):
 # ── screen ──────────────────────────────────────
 
 
-def _draw(gfx, name, state):
+def _draw_state(gfx, name, state):
+    # state: line()'s answer, None when the router stopped answering
     import icons
 
-    up, seconds, kind, down_max, up_max = state
+    up = state is not None and state[0]
     gfx.card(6, 32, 308, 60)
     gfx.icon(icons.WIFI if up else icons.STORM, 18, 50, BGREEN if up else BRED)
     gfx.title(name or "Router", 56, 40)
-    gfx.text("Internet up for " + since(seconds) if up else "No internet", 56, 60, BGREEN if up else BRED)
-    gfx.text(kind + " line", 56, 74, GREY)
+    words = "It does not answer" if state is None else "Internet up for " + since(state[1]) if up else "No internet"
+    gfx.text(words, 56, 60, BGREEN if up else BRED)
+    if state is not None:
+        gfx.text(state[2] + " line", 56, 74, GREY)
+
+
+def _draw(gfx, name, state):
+    _draw_state(gfx, name, state)
+    _, _, _, down_max, up_max = state
     gfx.card(6, _GRAPH_Y, 308, _GRAPH_H)
     for i, (label, most) in enumerate((("Download", down_max), ("Upload", up_max))):
         y = 98 + i * 62
@@ -161,6 +170,8 @@ def show():
     _footer((("q", "back"),))
     _draw(gfx, name, state)
     past = []
+    seen = state
+    turns = 0
     while True:
         past.append(now)
         del past[:-HISTORY]
@@ -171,10 +182,16 @@ def show():
                 return state
         except KeyboardInterrupt:
             return state
+        was = seen
         try:
             now = traffic(host)
+            turns += 1
+            if seen is None or turns % LINE_TURNS == 0:
+                seen = line(host)
         except (OSError, ValueError):
-            now = (0, 0)
+            now, seen = (0, 0), None
+        if seen != was:
+            _draw_state(gfx, name, seen)
 
 
 # ── standard ────────────────────────────────────

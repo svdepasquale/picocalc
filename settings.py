@@ -12,7 +12,7 @@ from pico_utils import screen_header as _screen_header
 from pico_utils import screen_off as _screen_off, set_setting as _set_setting
 from pico_utils import settings as _settings, wait_key as _wait_key
 from pico_utils import clean as _clean, confirm as _confirm, drawn as _drawn, footer as _footer
-from pico_utils import read_key as _read_key
+from pico_utils import notice as _notice, read_key as _read_key
 from pico_utils import BGREEN, BLACK, BLUE, BRED, BWHITE, BYELLOW, GREY, WHITE
 import speed
 import themes
@@ -127,21 +127,20 @@ def _change(name, state, direction, wrap):
 
 
 def _set_speed(mhz, fast):
+    # True when a question was drawn over the screen. A faster panel than
+    # the one last seen is kept only once someone says that it is clean, and
+    # saved only then: the next start would have it too.
+    current = _settings()
     if not speed.apply(mhz, fast):
-        _confirm("Stop the music first", "its pace goes by the processor")
-        return False
+        _notice("Stop the music first", "Its pace goes by the processor")
+        return True
+    asked = fast and (not current["fast_screen"] or mhz > current["mhz"])
+    if asked and not _confirm("Is the picture clean?", "y keeps it", PICTURE_MS):
+        fast = False
+        speed.apply(mhz, False)
     _set_setting("fast_screen", fast)
     _set_setting("mhz", mhz)
-    return True
-
-
-def _fast_screen():
-    # Faster, then back by itself unless someone sees a clean picture
-    current = _settings()
-    fast = not current["fast_screen"]
-    if _set_speed(current["mhz"], fast) and fast:
-        if not _confirm("Is the picture clean?", "y keeps it", PICTURE_MS):
-            _set_speed(current["mhz"], False)
+    return asked
 
 
 # The speed's dial: blocks along three quarters of a circle, lit up to it.
@@ -198,12 +197,11 @@ def speed_screen():
             return
         if key in ("left", "right", "up", "down", "-", "+", "="):
             new = step(speed.MHZ, mhz, 1 if key in ("right", "up", "+", "=") else -1, False)
-            whole = new != mhz and not _set_speed(new, current["fast_screen"])
+            whole = new != mhz and _set_speed(new, current["fast_screen"])
         elif key == "s":
-            whole = not _set_speed(speed.DEFAULT, False)
+            whole = _set_speed(speed.DEFAULT, False)
         elif key == "f":
-            _fast_screen()
-            whole = True
+            whole = _set_speed(mhz, not current["fast_screen"])
 
 
 def _wifi():

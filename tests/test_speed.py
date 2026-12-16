@@ -19,7 +19,7 @@ def test_start():
     store = {"mhz": 200, "fast_screen": True}
     set_to = []
     added = []
-    changed = {"TRY_FILE": TRY, "_settings": lambda: store, "_set_setting": lambda k, v: store.update({k: v})}
+    changed = {"TRY_FILES": (HERE + "/_tmp_none/try", TRY), "_settings": lambda: store, "_set_setting": lambda k, v: store.update({k: v})}
     changed.update({"apply": lambda mhz, fast: set_to.append((mhz, fast)), "_add_service": added.append})
     saved = swap(speed, changed)
     rm_tmp(TRY)
@@ -81,6 +81,7 @@ def test_time_left():
         ("from the last charge on", [(0, 50, 0), (9, 90, 1), (10, 90, 0), (110, 80, 0)], 800),
         ("from this start on", [(500, 99, 0), (1, 90, 0), (51, 80, 0)], 400),
         ("no line", [], None),
+        ("a point back up is no charge", [(0, 90, 0), (30, 80, 0), (31, 81, 0), (60, 70, 0)], 210),
     )
     for name, rows, want in cases:
         check(name, _left(rows), want)

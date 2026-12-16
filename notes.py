@@ -333,7 +333,8 @@ def _act(key, pos):
     if key == "x":
         ok = (undone if note.get("done") else done)(pos + 1)
     elif key == "e":
-        ok = _edit_screen(pos)
+        # a cut note says so: read it before the list comes back
+        ok = _edit_screen(pos) and len(note.get("b", "")) < MAX_NOTE_CHARS
     elif key == "d" and _confirm("Delete this note?", _clip(note.get("t", "?"), 40)):
         ok = rm(pos + 1)
     if not ok:

@@ -24,22 +24,26 @@ BOX_TIMEOUT_S = 2
 FRESH_MS = 120000  # looked at again on opening when older
 MAX_BOXES = 2
 _QUIT = ("q", "Q", "esc", "eof", "left")
+_STOPS = _QUIT + ("r", "w")
 # What is asked when the config names no query of its own: node_exporter, and
 # kube-state-metrics for the counts. Gauges are percentages; counts are good
 # at 0.
 GAUGES = (
     ("CPU", '100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])))'),
     ("Memory", "100 * (1 - sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes))"),
-    ("Disk", '100 * (1 - max(node_filesystem_avail_bytes{mountpoint="/"}) / max(node_filesystem_size_bytes{mountpoint="/"}))'),
+    ("Disk", '100 * max(1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"})'),
 )
+# "or 0 * count(...)": none is good only where the metric itself is there;
+# without its exporter the count stays empty. Alerts have no series at all
+# while nothing fires.
 COUNTS = (
-    ("alerts", 'count(GRAFANA_ALERTS{alertstate="firing"}) or vector(0)'),
+    ("alerts", 'count({__name__=~"ALERTS|GRAFANA_ALERTS",alertstate="firing"}) or vector(0)'),
     (
         "pods down",
         'count(kube_pod_status_ready{condition="false"} * on(namespace,pod) group_left()'
-        ' (kube_pod_status_phase{phase="Running"} == 1) == 1) or vector(0)',
+        ' (kube_pod_status_phase{phase="Running"} == 1) == 1) or 0 * count(kube_pod_status_ready)',
     ),
-    ("unhealthy", 'count(argocd_app_info{health_status!="Healthy"}) or vector(0)'),
+    ("unhealthy", 'count(argocd_app_info{health_status!="Healthy"}) or 0 * count(argocd_app_info)'),
 )
 _GITHUB_QUERY = (
     'query{search(query:"is:pr is:open user:@me archived:false",type:ISSUE,first:20){issueCount nodes{'
@@ -145,7 +149,7 @@ def metrics(config):
     for row in data["data"]["result"]:
         try:
             value = float(row["value"][1])
-            if value == value:  # not NaN
+            if value - value == 0:  # not NaN, not infinite
                 values[int(row["metric"]["p"])] = value
         except (KeyError, ValueError, IndexError, TypeError):
             pass
@@ -177,13 +181,14 @@ def _check(node):
 
 def github(config):
     """(open pull requests, [(repository, number, title, state)], [repository
-    whose default branch fails])."""
+    whose default branch fails], whether the token could read the checks)."""
     headers = {"Authorization": "Bearer " + config["github"]["token"], "Content-Type": "application/json"}
     answer = _ask(GITHUB_URL, headers, json.dumps({"query": _GITHUB_QUERY}))
     data = answer.get("data")
     if not data:
         errors = answer.get("errors") or [{}]
         raise ValueError(_clip(_clean(errors[0].get("message", "no data")), 40))
+    readable = not answer.get("errors")
     pulls = []
     for node in data["search"]["nodes"]:
         if not node:
@@ -192,11 +197,14 @@ def github(config):
         state = _check(commits[0]["commit"]) if commits else ""
         pulls.append((_clean(node["repository"]["name"]), node["number"], _clean(node["title"]), state))
     failed = []
+    seen = any([pull[3] for pull in pulls])
     for node in data["viewer"]["repositories"]["nodes"]:
         branch = node.get("defaultBranchRef") if node else None
-        if branch and _check(branch.get("target")) in ("FAILURE", "ERROR"):
+        state = _check(branch.get("target")) if branch else ""
+        seen = seen or bool(state)
+        if state in ("FAILURE", "ERROR"):
             failed.append(_clean(node["name"]))
-    return data["search"]["issueCount"], pulls, failed
+    return data["search"]["issueCount"], pulls, failed, readable and seen
 
 
 # ── screen ──────────────────────────────────────
@@ -258,13 +266,15 @@ def _draw_github(gfx, y, state):
     if type(state) is str:
         gfx.text("GitHub: " + state[:36], 46, y + 10, BYELLOW)
         return
-    count, pulls, failed = state
+    count, pulls, failed, readable = state
     words = "no open pull request" if not count else "1 open pull request" if count == 1 else "{} open pull requests".format(count)
     gfx.text(words, 46, y + 4, BWHITE)
     if failed:
         gfx.text(_clip("failing: " + ", ".join(failed), 42), 46, y + 17, BRED)
-    else:
+    elif readable:
         gfx.text("every main branch is fine", 46, y + 17, BGREEN)
+    else:
+        gfx.text("no checks seen: can the token read them?", 46, y + 17, GREY)
     at = y + 34
     for repo, number, title, check in pulls:
         if at + 12 > y + high - 2:
@@ -334,17 +344,20 @@ class _Screen:
                 print("GitHub:", state or "...")
 
     def look(self):
-        """Ask for everything, each part drawn as it comes. A key stops it:
-        that key."""
+        """Ask for everything, each part drawn as it comes. A key that means
+        something here stops it: that key."""
         config = self.config
         _STATE.clear()
         self.draw()
         _STATE["boxes"] = {}
         for i, box in enumerate(self.boxes):
-            _STATE["boxes"][i] = box_up(box["host"], box.get("port", 22))
+            try:
+                _STATE["boxes"][i] = box_up(str(box["host"]), int(box.get("port", 22)))
+            except (TypeError, ValueError):
+                _STATE["boxes"][i] = False
             self.part("box", i)
             key = _poll_key()
-            if key:
+            if key in _STOPS:
                 return key
         for name, ask, wanted in (("values", metrics, "metrics"), ("github", github, "github")):
             if not config.get(wanted):
@@ -358,17 +371,17 @@ class _Screen:
                 _STATE[name] = _clean(_net_error(error))
             self.part(name)
             key = _poll_key()
-            if key:
+            if key in _STOPS:
                 return key
         _STATE["at"] = _ticks_ms()
         return None
 
 
 def _pull_lines(state):
-    count, pulls, failed = state
+    count, pulls, failed, readable = state
     lines = []
     if failed:
-        lines.append(_paint("Failing: " + ", ".join(failed), BRED))
+        lines.extend([_paint(line, BRED) for line in _wrap_text("Failing: " + ", ".join(failed))])
         lines.append("")
     for repo, number, title, check in pulls:
         word, color = _STATES.get(check, ("failed", BRED))

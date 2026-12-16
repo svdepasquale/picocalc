@@ -320,34 +320,64 @@ def test_countdown_left_running():
     import clock_ntp as c
 
     class Music:
-        stopped = 0
+        ways = [False, True]  # a track on the screen needs a moment
 
-        def background_stop(self):
-            Music.stopped += 1
+        def make_way(self):
+            return Music.ways.pop(0)
 
     now = [1000]
     rang = []
-    added = []
-    changed = {"_ticks_ms": lambda: now[0], "_beep": lambda: rang.append(now[0]), "_add_service": added.append}
-    changed.update({"_speakers_busy": lambda: True, "_screen_on": lambda: None, "_activity": lambda: None, "_LEFT_ON": [61000, 60, None]})
+    alarms = []
+    changed = {"_ticks_ms": lambda: now[0], "_beep": lambda: rang.append(now[0]), "_set_alarm": lambda *a: alarms.append(a)}
+    changed.update({"_screen_on": lambda: None, "_activity": lambda: None, "_LEFT_ON": [61000, 60, None]})
     saved = swap(c, changed)
     real = sys.modules.get("music")
     sys.modules["music"] = Music()
     try:
         check("what is left", (c.countdown_left(), c.countdown_line()), (60, "timer: 1 min left"))
-        check("not yet", (c._ring(now[0], True), rang), (True, []))
         now[0] = 61000
-        check("it rings once, the music stops", (c._ring(now[0], True), rang, Music.stopped), (False, [61000], 1))
+        c._ring()
+        check("it waits for the track to stop", (rang, alarms), ([], [(61300, c._ring)]))
+        c._ring()
+        check("then rings, once", (rang, len(alarms), c.countdown_left()), ([61000], 1, None))
         check("and is said for a while", c.countdown_line(), "timer: 1:00 are over")
         now[0] += c.RANG_MS
         check("not for ever", c.countdown_line(), "")
-        check("stopped: the service goes", c._ring(now[0], True), False)
     finally:
         unswap(c, saved)
         if real is None:
             del sys.modules["music"]
         else:
             sys.modules["music"] = real
+
+
+def test_alarm():
+    import games
+
+    went = []
+    saved = swap(pu, {"_ALARM": pu._ALARM})
+    try:
+        pu.set_alarm(pu.ticks_add(pu.ticks_ms(), 60000), lambda: went.append(1))
+        pu.check_alarm(pu.ticks_ms())
+        check("not before its time", went, [])
+        check("it keeps its module loaded", pu._ALARM[1] in pu.background_work(), True)
+        pu.set_alarm(pu.ticks_ms(), lambda: went.append(2))
+        pad = games.Pad()
+        pad.kbd = None
+        real = games._poll_key
+        games._poll_key = lambda: None
+        try:
+            pad.poll()
+            pad.poll()
+        finally:
+            games._poll_key = real
+        check("in a game too, once", went, [2])
+        pu.set_alarm(pu.ticks_ms(), lambda: 1 / 0)
+        pu.check_alarm(pu.ticks_ms())
+        check("one that raises is gone", pu._ALARM[0], None)
+    finally:
+        pu.set_alarm(None, None)
+        unswap(pu, saved)
 
 
 def test_clock_zone_saves():

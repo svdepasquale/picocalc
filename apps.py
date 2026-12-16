@@ -183,7 +183,7 @@ def new(name):
         return None
     for folder in APP_DIRS:
         try:
-            if fname in os.listdir(folder):
+            if fname in [n.lower() for n in os.listdir(folder)]:  # FAT: Hello.py is hello.py
                 print("There is already a", fname)
                 return None
         except OSError:

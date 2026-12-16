@@ -109,10 +109,11 @@ def left(drop=8):
             up, level, charging = int(parts[1]), int(parts[2]), int(parts[3])
         except (IndexError, ValueError):
             continue
-        # a charge, a higher level or a new start of the clock: from here
+        # a charge, a higher level (a point or two back up is the estimate
+        # wavering) or a new start of the clock: from here
         if charging:
             first = last = None
-        elif first is None or up < last[0] or level > last[1]:
+        elif first is None or up < last[0] or level > last[1] + 2:
             first = last = (up, level)
         else:
             last = (up, level)

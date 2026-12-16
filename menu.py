@@ -10,7 +10,7 @@ from pico_utils import ensure_screen as _ensure_screen
 from pico_utils import load_json as _load_json, local_time as _local_time
 from pico_utils import read_key as _read_key, read_line as _read_line
 from pico_utils import screen_header as _screen_header, select_list as _select_list
-from pico_utils import wait_key as _wait_key, wifi_connected as _wifi_connected
+from pico_utils import notice as _notice, wait_key as _wait_key, wifi_connected as _wifi_connected
 from pico_utils import refresh_status as _refresh_status, status_version as _status_version
 from pico_utils import HostTakeover as _HostTakeover, wrap_text as _wrap_text
 from pico_utils import apply_settings as _apply_settings, screen_on as _screen_on
@@ -551,6 +551,8 @@ def _launch(name, show):
     log = sys.modules.get("batlog")
     if log is not None:
         log.app(name)
+    if "speed" in sys.modules:
+        sys.modules["speed"].settle()  # the menu and a key worked: it holds
     try:
         show()
     except KeyboardInterrupt:
@@ -635,9 +637,8 @@ def _loop(connect, said=""):
             if READY_MS[0] is None:
                 READY_MS[0] = titled  # ticks start at 0 at power-on: the boot time
             if said:
-                gfx.box([_clean(line) for line in _wrap_text(said, 40)], (("Enter", "ok"),), BYELLOW)
+                _notice(said)
                 said = ""
-                _read_key()
                 redraw = True
                 continue
         try:

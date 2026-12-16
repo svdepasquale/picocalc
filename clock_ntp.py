@@ -9,8 +9,7 @@ from pico_utils import poll_key as _poll_key, sleep_ms as _sleep_ms, title_bar a
 from pico_utils import ticks_add as _ticks_add, screen_header as _screen_header
 from pico_utils import paint as _paint, bar as _bar, block_rows as _block_rows, DISPLAY_WIDTH
 from pico_utils import drawn as _drawn, read_key as _read_key, footer as _footer
-from pico_utils import activity as _activity, add_service as _add_service, screen_on as _screen_on
-from pico_utils import speakers_busy as _speakers_busy
+from pico_utils import activity as _activity, screen_on as _screen_on, set_alarm as _set_alarm
 from pico_utils import BCYAN, BYELLOW, GREY, GREEN, WHITE, BWHITE, BGREEN, BLACK, BLUE
 
 
@@ -107,7 +106,7 @@ def sync():
         import network
         w = network.WLAN(network.STA_IF)
         if not w.isconnected():
-            print("No WiFi. Connect first.")
+            print("No WiFi: w in the menu joins a network.")
             return False
     except Exception:
         pass
@@ -272,21 +271,19 @@ def countdown(secs):
     return True
 
 
-def _ring(now, waiting):
-    # The service behind a countdown left running: it ends in any app that
-    # waits for a key. The music makes way for it, as on a phone.
-    if _LEFT_ON[0] is None:
-        return False
-    if _ticks_diff(_LEFT_ON[0], now) > 0:
-        return True
+def _ring():
+    # The alarm of a countdown left running: it goes off in any app that
+    # waits for a key and in the games. The music makes way for it, as on a
+    # phone; a track on the screen needs a moment to stop.
+    music = sys.modules.get("music")
+    if music is not None and not music.make_way():
+        _set_alarm(_ticks_add(_ticks_ms(), 300), _ring)
+        return
     _LEFT_ON[0] = None
-    _LEFT_ON[2] = now
-    if _speakers_busy():
-        sys.modules["music"].background_stop()
+    _LEFT_ON[2] = _ticks_ms()
     _activity()
     _screen_on()
     _beep()
-    return False
 
 
 def countdown_left():
@@ -312,12 +309,14 @@ def countdown_again():
         return None
     deadline, total, _ = _LEFT_ON
     _LEFT_ON[0] = None
+    _set_alarm(None, None)
     return _countdown_drawn(_drawn(), total, deadline) if _drawn() is not None else None
 
 
 def _countdown_drawn(gfx, total, deadline=None):
     # The countdown on its own screen: big digits over a bar that fills.
-    # None when b leaves it running behind the other apps.
+    # None when a key ended it: q stops it, b leaves it running behind the
+    # other apps.
     _screen_header("Countdown")
     _footer((("b", "keep it running, go back"), ("q", "stop")))
     gfx.center("of " + _fmt_secs(total), 190, GREY)
@@ -339,10 +338,10 @@ def _countdown_drawn(gfx, total, deadline=None):
             break
         key = _read_key(100)
         if key in ("q", "Q", "esc"):
-            return False
+            return None
         if key == "b":
             _LEFT_ON[:] = [deadline, total, None]
-            _add_service(_ring)
+            _set_alarm(deadline, _ring)
             return None
     gfx.fill_rect(0, 80, gfx.WIDTH, 64, BLACK)
     gfx.title("TIME!", (gfx.WIDTH - 120) // 2, 88, BYELLOW, 3)

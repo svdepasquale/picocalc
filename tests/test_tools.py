@@ -252,6 +252,8 @@ def test_app_new():
         with open(path) as f:
             compile(f.read(), path, "exec")
         check("never over another", apps.new("my app 0"), None)
+        write_file(folder + "/Hello.py", "mine")
+        check("nor one in capitals: the card takes them as one", apps.new("hello"), None)
         check("a name with nothing in it", apps.new("!!"), None)
     finally:
         unswap(apps, saved)

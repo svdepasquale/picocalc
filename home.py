@@ -8,9 +8,10 @@ import json
 
 from pico_utils import check_wifi as _check_wifi, clean as _clean, clip as _clip, confirm as _confirm
 from pico_utils import drawn as _drawn, footer as _footer, http_module as _http_module
-from pico_utils import load_json, save_json, paint as _paint, poll_key as _poll_key
+from pico_utils import load_json, save_json, notice as _notice, poll_key as _poll_key
 from pico_utils import read_key as _read_key, screen_header as _screen_header, sleep_ms as _sleep_ms
-from pico_utils import wait_key as _wait_key
+from pico_utils import select_list as _select_list, status_version as _status_version
+from pico_utils import ticks_diff as _ticks_diff, ticks_ms as _ticks_ms, wait_key as _wait_key
 from pico_utils import BCYAN, BGREEN, BLACK, BLUE, BMAGENTA, BWHITE, BYELLOW, GREY, WHITE
 
 
@@ -20,6 +21,8 @@ HUE_FIND_URL = "https://discovery.meethue.com/"  # Philips: the bridges behind t
 SONOS_PORT = 1400
 TIMEOUT = 4
 REFRESH_MS = 5000  # the screen looks again by itself
+RETRY_MS = 60000  # ... and this often at what did not answer
+FIND_MS = 2000  # the speakers have this long to say that they are here
 PAIR_TRIES = 30  # seconds to press the bridge's button
 STEP_LIGHT = 10  # percent a key press
 STEP_VOLUME = 2
@@ -57,7 +60,7 @@ def find_hue():
     finally:
         response.close()
     for bridge in found if isinstance(found, list) else ():
-        host = bridge.get("internalipaddress")
+        host = bridge.get("internalipaddress") if isinstance(bridge, dict) else None
         if _private(host):
             return host
     return None
@@ -126,27 +129,33 @@ def light(hue, room, on=None, percent=None):
 # ── Sonos ───────────────────────────────────────
 
 
-def find_sonos(wait_s=2):
-    """The address of a Sonos that answers on this network, None for none."""
+def find_sonos():
+    """The addresses of the Sonos speakers that answer on this network."""
     import socket
 
     ask = (
         b"M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
         b'MAN: "ssdp:discover"\r\nMX: 1\r\nST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n'
     )
+    found = []
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    start = _ticks_ms()
     try:
-        sock.settimeout(wait_s)
+        sock.settimeout(0.3)
         for _ in range(3):  # no one repeats a datagram that got lost
             sock.sendto(ask, ("239.255.255.250", 1900))
-        while True:
-            data, sender = sock.recvfrom(1024)
-            if b"Sonos" in data and _private(sender[0]):
-                return sender[0]
+        while _ticks_diff(_ticks_ms(), start) < FIND_MS and len(found) < 9:
+            try:
+                data, sender = sock.recvfrom(1024)
+            except OSError:  # nobody for a moment
+                continue
+            if b"Sonos" in data and _private(sender[0]) and sender[0] not in found:
+                found.append(sender[0])
     except OSError:
-        return None
+        pass
     finally:
         sock.close()
+    return found
 
 
 def _sonos(host, path, service, action, arguments=()):
@@ -178,7 +187,7 @@ def playing(host):
     import pico_net
 
     value = pico_net.xml_value
-    state = value(_av(host, "GetTransportInfo"), "CurrentTransportState")
+    state = _clean(value(_av(host, "GetTransportInfo"), "CurrentTransportState"))
     text = _av(host, "GetPositionInfo")
     # the track's own XML comes escaped inside, its texts escaped twice
     track = _plain(value(text, "TrackMetaData"))
@@ -208,6 +217,9 @@ def transport(host, action):
 
 
 # ── finding them ────────────────────────────────
+# home_config.json: {"sonos": {"host", "name"}, "hue": {"host", "user"}}. The
+# bridge stays there without a user until its button was pressed, and keeps
+# its user when only its address changed.
 
 
 def _pair_screen(host):
@@ -242,38 +254,72 @@ def _pair_screen(host):
     return None
 
 
-def find(config):
-    """Look for what is not known yet and keep it. True when there is
-    something to show."""
+def choose_sonos(config):
+    """Look for the speakers here and keep one: the only one, or the one
+    picked from a list. False when none answered."""
     _screen_header("Home")
     print("")
-    if not config.get("sonos"):
-        print("Looking for a Sonos ...")
-        host = find_sonos()
-        if host:
-            try:
-                config["sonos"] = {"host": host, "name": speaker_name(host)}
-                print(_paint("  " + config["sonos"]["name"], BGREEN))
-            except (OSError, ValueError):
-                pass
-    if not config.get("hue"):
-        print("Looking for a Hue bridge ...")
-        gc.collect()
+    print("Looking for a Sonos ...")
+    found = []
+    for host in find_sonos():
         try:
-            host = find_hue()
+            found.append((speaker_name(host), host, playing(host)[0] == "GROUPED"))
         except (OSError, ValueError):
-            host = None
-        if host:
-            print(_paint("  found", BGREEN))
-            user = _pair_screen(host)
-            if user:
-                config["hue"] = {"host": host, "user": user}
-    if config.get("sonos") or config.get("hue"):
-        save_json(CONFIG_FILE, config)
-        return True
+            pass
+    # One that follows another speaker takes no orders: left out, unless
+    # nothing else is there.
+    leaders = [item for item in found if not item[2]] or found
+    if not leaders:
+        return False
+    pos = 0
+    if len(leaders) > 1:
+        pos = _select_list("Which speaker?", [item[0] for item in leaders])
+        if pos is None:
+            return True
+    config["sonos"] = {"host": leaders[pos][1], "name": leaders[pos][0]}
+    save_json(CONFIG_FILE, config)
+    return True
+
+
+def find_bridge(config):
+    """The bridge's address, looked for again; its key stays. False when
+    none answered."""
+    _screen_header("Home")
     print("")
-    print("Nothing found on this network.")
-    return False
+    print("Looking for a Hue bridge ...")
+    gc.collect()
+    try:
+        host = find_hue()
+    except (OSError, ValueError):
+        host = None
+    if host is None:
+        return False
+    hue = dict(config.get("hue") or {})
+    hue["host"] = host
+    config["hue"] = hue
+    save_json(CONFIG_FILE, config)
+    return True
+
+
+def pair_bridge(config):
+    """Ask for the bridge's button and keep the key."""
+    user = _pair_screen(config["hue"]["host"])
+    if user:
+        config["hue"] = {"host": config["hue"]["host"], "user": user}
+        save_json(CONFIG_FILE, config)
+    return bool(user)
+
+
+def find(config):
+    """Look for what is not known yet. True when there is something to
+    show."""
+    if not config.get("sonos"):
+        choose_sonos(config)
+    if not config.get("hue"):
+        find_bridge(config)
+    if config.get("hue") and not config["hue"].get("user"):
+        pair_bridge(config)
+    return bool(config.get("sonos") or config.get("hue"))
 
 
 # ── screen ──────────────────────────────────────
@@ -297,26 +343,35 @@ class _Screen:
         self.rooms = []
         self.sonos = None  # playing()'s answer, or a text
         self.trouble = ""  # the bridge's
+        self.failed = [None, None]  # ticks when the speaker, the bridge did not answer
         self.gfx = _drawn()
 
     # what it says
 
     def look(self, again=False):
-        """Ask the speaker and the bridge. again: only those that answered
-        the last time, one that is off would hold the keys up each time."""
+        """Ask the speaker and the bridge. again: one that did not answer is
+        left alone for RETRY_MS, or it would hold the keys up each time."""
         config = self.config
-        if config.get("sonos") and not (again and type(self.sonos) is str):
+        now = _ticks_ms()
+        wait = [again and at is not None and 0 <= _ticks_diff(now, at) < RETRY_MS for at in self.failed]
+        if config.get("sonos") and not wait[0]:
+            self.failed[0] = None
             try:
                 self.sonos = playing(config["sonos"]["host"])
             except (OSError, ValueError):
                 self.sonos = "No answer"
-        if config.get("hue") and not (again and self.trouble):
+                self.failed[0] = now
+        if not (config.get("hue") or {}).get("user"):
+            self.trouble = "not paired" if config.get("hue") else ""
+        elif not wait[1]:
+            self.failed[1] = None
             try:
                 self.rooms = rooms(config["hue"])
                 self.trouble = ""
             except (OSError, ValueError, AttributeError) as error:
                 self.rooms = []
                 self.trouble = "unpaired" if str(error) == "unpaired" else "no answer"
+                self.failed[1] = now
         self.place = max(0 if config.get("sonos") else 1, min(self.place, len(self.rooms)))
 
     def draw(self):
@@ -336,7 +391,9 @@ class _Screen:
 
     def printed(self):
         if self.config.get("sonos"):
-            words = self.sonos if type(self.sonos) is str else "{0} {1} {2}, volume {3}".format(*self.sonos)
+            words = self.sonos or "asking ..."
+            if type(words) is tuple:
+                words = "{0} {1} {2}, volume {3}".format(*words)
             print("{}{}: {}".format("> " if not self.place else "  ", self.config["sonos"]["name"], words))
         for i, room in enumerate(self.rooms):
             state = "{}%".format(room[3]) if room[2] else "off"
@@ -378,6 +435,8 @@ class _Screen:
 
             if self.trouble == "unpaired":
                 said = ("The bridge forgot this PicoCalc", "Press r to pair them again")
+            elif self.trouble == "not paired":
+                said = ("Hue bridge found, not paired yet", "Press r, then its round button")
             elif self.trouble:
                 said = ("The Hue bridge does not answer", "Press r to look for it again")
             elif self.config.get("hue"):
@@ -450,6 +509,8 @@ class _Screen:
 
     def press(self, key):
         """Enter and the level keys on what is chosen."""
+        if self.place > len(self.rooms):
+            return  # no room to press
         try:
             if self.place:
                 self._press_room(key)
@@ -495,7 +556,7 @@ class _Screen:
             words = ("The speaker cannot do that now", "start something from the Sonos app first")
         else:
             words = ("The speaker does not answer", "")
-        _confirm(words[0], words[1], 2500)
+        _notice(words[0], words[1], 4000)
         self.look()
         self.draw()
 
@@ -511,6 +572,30 @@ class _Screen:
         self.draw()
 
 
+    def search(self):
+        """r: look for whatever is missing, has moved or wants pairing; with
+        everything there, for another speaker."""
+        config = self.config
+        hue = config.get("hue")
+        well = config.get("sonos") and hue and type(self.sonos) is tuple and not self.trouble
+        if type(self.sonos) is not tuple or (well and not self.place):
+            if not choose_sonos(config):
+                _notice("No Sonos answers on this network", "", 4000)
+        if not hue or self.trouble == "no answer":
+            if not find_bridge(config):
+                _notice("No Hue bridge answers on this network", "", 4000)
+        hue = config.get("hue")
+        if hue and (not hue.get("user") or self.trouble == "unpaired"):
+            if not pair_bridge(config):
+                _notice("Not paired", "r tries again", 4000)
+        self.trouble = ""
+        self.sonos = None
+        self.place = 0
+        self.draw()
+        self.look()
+        self.draw()
+
+
 def show():
     """The home's screen."""
     _screen_header("Home")
@@ -519,12 +604,15 @@ def show():
         return None
     config = _config()
     if not (config.get("sonos") or config.get("hue")) and not find(config):
+        print("")
+        print("Nothing found on this network.")
         _wait_key()
         return None
     screen = _Screen(config)
     screen.draw()
     screen.look()
     screen.draw()
+    status = _status_version()
     while True:
         try:
             key = _read_key(REFRESH_MS)
@@ -534,7 +622,8 @@ def show():
             return None
         if key is None:
             before = (screen.sonos, screen.rooms, screen.trouble)
-            screen.look(True)
+            screen.look(status == _status_version())  # a new link: ask everyone
+            status = _status_version()
             if (screen.sonos, screen.rooms, screen.trouble) != before:
                 screen.draw()
         elif key in ("=", "+"):
@@ -551,14 +640,7 @@ def show():
         elif key == "0":
             screen.all_off()
         elif key == "r":
-            if screen.trouble:
-                config.pop("hue", None)
-            if type(screen.sonos) is str:
-                config.pop("sonos", None)
-            find(config)
-            screen = _Screen(config)
-            screen.look()
-            screen.draw()
+            screen.search()
 
 
 # ── standard ────────────────────────────────────
@@ -573,6 +655,7 @@ def help():
     print("-- Home (Hue, Sonos) --")
     print("show()  s()   Rooms and the speaker")
     print("find_sonos()  find_hue()   Their addresses")
+    print("choose_sonos(config)       Another speaker")
 
 
 def h():

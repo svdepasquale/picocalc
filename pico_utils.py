@@ -932,6 +932,25 @@ def confirm(question, detail="", timeout_ms=None):
     return key in ("y", "Y")
 
 
+def notice(text, detail="", timeout_ms=None):
+    """Say something in a box (or on printed lines) until a key, or for
+    timeout_ms."""
+    lines = [(clean(line), BWHITE) for line in wrap_text(text, min(44, DISPLAY_WIDTH))]
+    if detail:
+        lines += [(clean(line), GREY) for line in wrap_text(detail, min(44, DISPLAY_WIDTH))]
+    if _CONSOLE[0] is not None:
+        import gfx
+
+        gfx.box(lines, (("any key", "ok"),), BYELLOW)
+    else:
+        for line, _ in lines:
+            print(line)
+    try:
+        read_key(timeout_ms)
+    except KeyboardInterrupt:
+        pass
+
+
 def read_line(prompt="", mask=None, max_len=120, text="", stops=()):
     # Line entry with Backspace; Enter returns the text, Esc returns None.
     # mask (e.g. "*") is echoed instead of the characters. text: what is
@@ -1612,6 +1631,26 @@ def remove_service(fn):
         _HOOKS.remove(fn)
 
 
+_ALARM = [None, None]  # ticks when it is due, what to call then
+
+
+def set_alarm(due, fn):
+    """Call fn() once at `due` (ticks): in key waits, on polls and in a
+    game's frames, which run no services. One at a time; None, None removes
+    it."""
+    _ALARM[:] = [due, fn]
+
+
+def check_alarm(now):
+    if _ALARM[0] is not None and ticks_diff(now, _ALARM[0]) >= 0:
+        fn = _ALARM[1]
+        _ALARM[:] = [None, None]
+        try:
+            fn()
+        except Exception:
+            pass
+
+
 def speakers_busy():
     """True while the music plays in the background: its DMA owns the
     speakers' PWM slice, and a tone set up there (a game's blip, a beep)
@@ -1621,8 +1660,11 @@ def speakers_busy():
 
 
 def background_work():
-    """What key waits run besides the keys: the services and the tick."""
+    """What key waits run besides the keys: the services, the tick and the
+    alarm."""
     work = list(_HOOKS)
+    if _ALARM[1] is not None:
+        work.append(_ALARM[1])
     if _TICK[0] is not None:
         work.append(_TICK[0])
     return work
@@ -1663,6 +1705,7 @@ def _services(now, waiting):
         since = ticks_diff(now, off[3])
         if waiting and off[5] is None and current["wifi_sleep"] and since >= WIFI_SLEEP_MS:
             off[5] = _wifi_sleep()
+    check_alarm(now)
     for fn in list(_HOOKS):
         try:
             keep = fn(now, waiting)
@@ -1814,7 +1857,7 @@ def check_wifi():
     try:
         w = network.WLAN(network.STA_IF)
         if not w.isconnected():
-            print("No WiFi. Connect first.")
+            print("No WiFi: w in the menu joins a network.")
             return False
     except Exception:
         print("WiFi check error.")

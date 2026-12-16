@@ -705,7 +705,7 @@ Commands:
    switched on: on USB power alone its keyboard controller is off and answers
    I2C errors.
 2. Switch the PicoCalc off and on: the launcher opens (or type `import go`).
-   Press `1`, then `c` to pick a Wi-Fi network; the clock is set from NTP
+   Press `w`, then `c` to pick a Wi-Fi network; the clock is set from NTP
    once connected, and at later starts the launcher joins it by itself.
 3. `8` (Clock) → `z` → `1` (Italy: UTC+1 with EU summer time).
 

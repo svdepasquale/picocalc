@@ -27,7 +27,7 @@ from pico_utils import drawn as _drawn, footer as _footer, preview_lines as _pre
 from pico_utils import BCYAN, BGREEN, BLACK, BLUE, BRED, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 MUSIC_DIRS = ("/sd/music", "/sd")
 FRAMES = 4096  # samples per DMA buffer: 186 ms at 22,050 Hz
 STEP = 1024  # samples read and converted per pump step
@@ -596,11 +596,21 @@ def _play_ui(p, background=True):
     """The now-playing screen over a started Player. Returns "end", "next",
     "prev", "quit" or "back" (b, with `background`: it goes on playing in the
     background)."""
+    _FRONT[:] = [True, False]
+    try:
+        return _play_keys(p, background)
+    finally:
+        _FRONT[0] = False
+
+
+def _play_keys(p, background):
     global _volume
     _draw(p.name, (p.channels, p.rate, p.bits), p.total / p.rate, background)
     shown = None
     polled = _ticks_ms()
     while True:
+        if _FRONT[1]:
+            return "quit"
         p.pump(2)
         if p.ended:
             return "end"
@@ -655,6 +665,7 @@ def play_file(path, name=None):
 # shows it; q there stops it, and so does leaving the launcher.
 
 _BG = [None]  # [player, tracks, position] while playing in the background
+_FRONT = [False, False]  # its screen is open with a track; asked to stop it
 
 
 def playing():
@@ -698,6 +709,16 @@ def _bg_start(p, tracks, pos):
     _BG[0] = [p, tracks, pos]
     _set_tick(_bg_tick)
     _set_status_extra("►")  # CP437 has ♪ at 0x0D: drawn as a space
+
+
+def make_way():
+    """Free the speakers for a countdown that is over: True once they are,
+    False when the track on the screen stops in a moment."""
+    if _FRONT[0]:
+        _FRONT[1] = True
+        return False
+    background_stop()
+    return True
 
 
 def background_stop():
