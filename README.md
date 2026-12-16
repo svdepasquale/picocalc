@@ -1,6 +1,6 @@
 # PicoCalc Toolkit
 
-Wi-Fi + AI + RSS/Miniflux + Clock + Calendar + Notes + Weather + Scientific Calculator + Synthesizer + Music + Files + Wi-Fi file transfer + Apps + Games (Snake, Tetris, Space Raid) + Settings toolkit for the PicoCalc with a Pico 2W, built to be used standalone with the device's own keyboard and screen.
+Wi-Fi + AI + RSS/Miniflux + Homelab + Home (Hue, Sonos) + Clock + Calendar + Notes + Weather + Scientific Calculator + Synthesizer + Music + Files + Reader + Wi-Fi file transfer + Apps + Games (Snake, Tetris, Space Raid) + Settings toolkit for the PicoCalc with a Pico 2W, built to be used standalone with the device's own keyboard and screen.
 
 - a launcher menu that opens at power-on (2.4 s, Wi-Fi joins behind it):
   one key per app, `q` to the REPL
@@ -8,8 +8,12 @@ Wi-Fi + AI + RSS/Miniflux + Clock + Calendar + Notes + Weather + Scientific Calc
   playing), the power button switches the screen off, Settings switches the
   PicoCalc off; brightness and keyboard light are kept
 - files from a computer's browser to the SD card over Wi-Fi (~270 KB/s)
-- a file manager (view, edit with the firmware's editor, run, delete) and
-  an Apps list that runs any `.py` you drop in `/sd/apps`
+- a file manager (view, edit with the firmware's editor, run, delete), a
+  reader for texts of any size that keeps your place in a book, and an Apps
+  list that runs any `.py` in `/sd/apps` and lets you write one right there
+- your homelab (machines, cluster gauges, GitHub) and your home (Hue lights,
+  the Sonos speaker) on one screen each
+- 150 to 200 MHz on a dial, back to 150 by itself if a start goes wrong
 - single-key navigation (no Enter) in menus, viewers and pagers; arrows work
 - a drawn interface: icons, big digits, cards, gauges and eight colour themes
   (see "Look" below)
@@ -47,7 +51,7 @@ For a Pico 2W in the PicoCalc, with ClockworkPi's MicroPython firmware.
 2. Unzip `picocalc-toolkit-*.zip` from the same release and copy the files
    in its folder to the Pico's root with the PicoCalc switched on: Thonny's
    Files panel, or `mpremote resume cp *.mpy *.py :` inside the folder.
-3. Switch the PicoCalc off and on: the launcher opens. `1`, then `c` joins
+3. Switch the PicoCalc off and on: the launcher opens. `w`, then `c` joins
    a Wi-Fi network.
 
 From the sources instead: "First-time setup" below, or `tools/deploy.sh`.
@@ -62,7 +66,13 @@ From the sources instead: "First-time setup" below, or `tools/deploy.sh`.
 - `fonts.py`, `digits.py`, `icons.py` → the fonts and icons, made by `tools/make_assets.py` (licences: [THIRD-PARTY.md](THIRD-PARTY.md))
 - `themes.py` → the eight colour themes
 - `files.py` → file manager for flash and the SD card
-- `apps.py` → runs the `.py` files in `/sd/apps` (or `/apps` on flash)
+- `reader.py` → reads texts of any size, up and down, with search and the place kept
+- `apps.py` → runs the `.py` files in `/sd/apps` (or `/apps` on flash), starts and edits them
+- `homelab.py` → machines, Prometheus gauges, GitHub; Wake-on-LAN
+- `home.py` → Hue rooms and the Sonos speaker
+- `router.py` → the line and its traffic, read from a FRITZ!Box
+- `speed.py` → the processor's clock and the screen's refresh
+- `batlog.py` → a line about the battery on the card every few minutes
 - `games.py` → the Games list, best scores on the SD card, the keyboard read as a game pad
 - `snake.py` → Snake
 - `tetris.py` → Tetris
@@ -109,24 +119,31 @@ Data files created automatically:
 - `/weather_config.json` → location (lat, lon, name)
 - `/miniflux_config.json` → Miniflux URL + API key, digest category (optional)
 - `/sd/games.json` → the games' best scores and switches (on flash, `/games.json`, when there is no card, joined to the card's once one is in; an old `/snake.json` is read once)
-- `/settings.json` → brightness, keyboard light, dim/screen-off delays, Wi-Fi at start (Settings)
+- `/settings.json` → brightness, keyboard light, dim/screen-off delays, Wi-Fi at start, speed (Settings)
+- `/homelab_config.json` → what Homelab looks at, with its tokens (you write it, see "Homelab")
+- `/home_config.json` → the Hue bridge with its key and the Sonos, as found
+- `/sd/news/` → the digests kept to read offline; `/sd/reading.json` → the places in the books; `/sd/battery.csv` → the battery's log
 
 ## Launcher (standalone use)
 It opens by itself when the PicoCalc is switched on; from the REPL,
 `import go` opens it again:
 
 ```
-1 WiFi   2 AI chat   3 News   4 Weather   5 Notes   6 Calculator
+1 Homelab   2 AI chat   3 News   4 Weather   5 Notes   6 Calculator
 7 Synth piano   8 Clock   9 System   0 Files   m Music   a Apps   g Games
-c Calendar   t Transfer   o Settings
+c Calendar   h Home   o Settings
 ```
+
+Two keys have no tile: `w` is Wi-Fi (also the first row of Settings) and `t`
+Transfer (also `t` in Files).
 
 - the apps are a grid of icons under a big clock: an app's key opens it, the
   arrows and Enter work too
 - under the grid a panel says what the highlighted app does, with a hint for
   some (Wi-Fi state, AI model, weather city, open notes)
-- beside the clock: the date, Wi-Fi, battery, and a line with the track that
-  plays, else the weather if read in the last hour, else the free memory
+- beside the clock: the date, Wi-Fi, battery, and a line with a countdown
+  left running, else the track that plays, else the weather if read in the
+  last hour, else the free memory
 - each app shows its keys at the bottom of the screen; `q`/Esc goes back
 - at start it asks the radio to join a saved network (the last one used
   first, no scan) and is drawn at once; the Wi-Fi icon shows when the
@@ -233,9 +250,67 @@ Menus, viewers and pagers react to single keys, no Enter:
 - `w.st()` → print current Wi-Fi status
 - `w.saved()` → list saved networks
 - `w.forget(2)` / `w.forget('MyWifi')` → remove a saved network
+- `w.join('MyWifi')` → leave this network for a saved one
 - after connecting, the clock is set from NTP if it was not set yet
 - `w.ver()` → print module version
 - `w.help()` / `w.h()` → short command list
+
+On the screen (`w` in the launcher, or Settings → Wi-Fi): the network, its
+signal and addresses; `c` scans for a new one, `s` lists the saved ones, where
+Enter switches to a network (and back to the old one if it does not answer)
+and `d` forgets it.
+
+`r` there opens **Router**: is the internet up and since when, what the line
+allows, what goes through it now and a graph of the last minutes. It reads a
+FRITZ!Box, which tells this to its own network without a password (UPnP,
+read only); the public address it also offers is neither asked for nor shown.
+
+## Homelab
+`1` in the launcher, or `import homelab; homelab.show()`. It shows what
+`/homelab_config.json` names, each part left out when it is not there:
+
+```json
+{
+  "boxes": [
+    {"name": "server", "host": "192.168.1.20", "port": 22, "mac": "00:11:22:33:44:55"},
+    {"name": "nas", "host": "192.168.1.30", "port": 445}
+  ],
+  "metrics": {"url": "https://prometheus.example.com", "user": "", "token": ""},
+  "github": {"token": "github_pat_..."}
+}
+```
+
+- **boxes** (two at most): up when something answers on `port` (22 if you
+  leave it out). With a `mac`, `w` wakes the machine over the network
+  (Wake-on-LAN, on the network the PicoCalc is on).
+- **metrics**: any Prometheus-compatible address, asked once for everything:
+  processor, memory and disk as gauges, then alerts, pods down and unhealthy
+  apps. For Grafana Cloud use your stack's `.../api/prom` address, the
+  numeric user and an access policy token that can only read metrics
+  (`metrics:read`). Your own queries go in `"gauges"` and `"counts"`: three
+  `["name", "PromQL"]` each, gauges in percent, counts good at 0.
+- **github**: your open pull requests with their checks, and the repositories
+  whose main branch fails. Use a fine-grained token with read-only access to
+  pull requests, commit statuses, checks and contents, with an expiry.
+- `r` asks again, `p` reads the pull requests' whole titles.
+
+It only reads. The tokens are in plain text on flash like every key here:
+make them for the PicoCalc alone, read-only, and revoke them if it is lost.
+They only go over verified TLS.
+
+## Home
+`h` in the launcher, or `import home; home.show()`: the Sonos speaker on top,
+the Hue rooms (then zones) under it. Arrows choose; Enter plays or pauses, or
+switches a room; `-` and `+` are the volume or the light; ←/→ on the speaker
+change track; `0` switches every light off, after a `y`.
+
+The first time it looks for both by itself: the speaker by asking the network
+(SSDP), the bridge by asking Philips' discovery page, which knows the bridges
+behind your connection. Press the round button on the bridge when it says so:
+the key it gives is kept in `/home_config.json`. `r` looks again. After that
+everything stays in the house. The bridge is spoken to over plain HTTP, its
+key included, as its old interface allows: whoever can read your Wi-Fi's
+traffic could switch your lights.
 
 ## AI chat (Claude)
 Order of use:
@@ -260,6 +335,13 @@ thinks: higher is slower and dearer (thinking is billed as output), and the
 token limit and the wait for the first word grow with it (measured from a
 Mac: under a second at `low`, 5 s at `high` on a two-part maths question;
 on the PicoCalc a short reply at `low` took about 4 s, connection included).
+In the chat Tab lets Claude search the web (off until you do; it stays as you
+leave it): for news, results, prices. The sources are named under the answer.
+A searched answer took about 10 s and 12,000-14,000 input tokens on the
+PicoCalc, plus what Anthropic charges for each search, against about 100 without;
+the searches are run by Anthropic, the PicoCalc visits no page. ↑ or PgUp
+reads the conversation back, Esc leaves.
+
 Replies stream in as they are generated, word-wrapped to the screen; q or
 Esc stops one while it streams (not during the wait for its first word).
 When Claude's safety filter would decline a question, another Claude model
@@ -388,25 +470,23 @@ by a summarizer: an overview, sections, headlines with their source and a
 paragraph each), News opens on them:
 - `n.mf_setup('https://feed.example.com', 'API-KEY', 'Digests')` → the
   category's title (any case); its id is looked up once and kept
-- `n.digests()` → the newest 9 (`"digests": n` in `/miniflux_config.json`,
-  1-20): ↑/↓ choose, Enter reads one, `d` marks it read on the server, `r`
-  reloads, `f` goes on to the feeds and the unread list
+- `n.digests()` → the digests kept on the card, the newest first: ↑/↓
+  choose, Enter reads one (`n` in it goes to the next), `d` marks it read on
+  the server, `D` all of them, `t` shows one topic only, `r` looks for new
+  ones, `f` goes on to the feeds and the unread list
+- they are kept as text files, 120 on the card (9 on flash without one): the
+  list opens at once and everything in it can be read with no network. News
+  looks for new ones by itself after three hours and downloads only what came
+  since. Measured on the PicoCalc: the first 40 digests took 57 s, a look
+  with nothing new 5 s, opening one half a second
 - `n.mf_topics('News', 'Tech')` → only the digests of these topics (a
-  digest's title starts with its topic, as in `Tech · 11 dicembre`), the
-  newest of each; the list is read only until each is found, so the other
-  digests are never downloaded. `n.mf_topics('')` lists every digest again,
-  `n.mf_topics()` shows the setting
+  digest's title starts with its topic, as in `Tech · 11 dicembre`).
+  `n.mf_topics('')` lists every digest again, `n.mf_topics()` shows the
+  setting
 - a digest reads as the summarizer wrote it, sections and headlines in
   colour, sources and times in grey; images, links and emoji are left out
-- Miniflux's entry list always carries each entry's whole text (about
-  11 KB of JSON a digest): the list is read entry by entry, never whole;
-  when the texts don't all fit in memory only the titles are kept and each
-  digest is fetched alone when opened. Measured on the PicoCalc: with every
-  text kept the list came up in 16-24 s and a digest then opens at once;
-  with titles only the list took 7 s and each digest 5.5 s more. With
-  `n.mf_topics('News', 'Tech')` the two came up in 6.6 s, both texts kept,
-  and opened in 0.4 s. Below 200 KB of free memory News first unloads the
-  apps that sit idle
+
+In an article of a feed `f` asks your Miniflux for the page's full text.
 
 ## System status
 - `import sys_status as s`
@@ -455,7 +535,9 @@ Timer/Stopwatch:
 Countdown:
 - `c.countdown(120)` / `c.cd(120)` → wait 120s with progress updates, then
   print TIME! and beep three times
-- `q`/Esc cancels
+- `q`/Esc cancels; on the launcher's screen `b` leaves it running while you
+  use other apps: it rings there (the music stops for it; in a game once you
+  leave it), and the launcher says how long is left
 
 Live clock:
 - `c.live()` → big clock updating every second; any key returns
@@ -475,7 +557,8 @@ Timestamps use local time (the `c.set_utc_offset()` value) and stay blank
 until the clock is set with `c.sync()`.
 
 In the launcher Notes opens on the list: Enter reads one, `a` adds, `x` ticks
-it off, `d` deletes it (after a `y`), `c` clears the ones that are done. From
+it off, `e` changes it in the editor (Ctrl+S then Enter saves, Esc leaves),
+`d` deletes it (after a `y`), `c` clears the ones that are done. From
 the REPL (in the `t.view()` viewer `x` toggles done too):
 
 - `import notes as t`
@@ -676,8 +759,9 @@ Troubleshooting:
 - `q`/Esc exits piano mode and clears the screen
 
 ## File manager
-`0` in the launcher, or `import files; files.browse()`. It starts at the
-flash root, where `sd/` is the SD card.
+`0` in the launcher, or `import files; files.browse()`. It starts on the SD
+card; one level up is the PicoCalc's own flash, with the toolkit and its
+settings behind one row, "System files".
 
 - ↑/↓ choose, Enter (or →) opens a folder or shows a text file, ← (or
   Backspace) goes up, `q` back to the launcher
@@ -689,8 +773,8 @@ flash root, where `sd/` is the SD card.
   root, where the toolkit, its settings and the power-on hook live, asks
   for the word `yes`)
 - `n` makes a new file (opens the editor), `m` a new folder
-- the viewer shows the first 32 KB, a page per key (Space/↓ next, ↑ back);
-  binary files only show their size
+- `t` opens Transfer, to exchange files with a computer
+- binary files only show their size
 
 It never asks the SD card for its free space: on a 32 GB card the first
 `os.statvfs('/sd')` scans the whole FAT and takes over a minute.
@@ -700,11 +784,23 @@ Commands:
 - `files.view('/notes_data.json')` / `files.v()` → viewer
 - `files.edit('/sd/apps/new.py')` / `files.e()` → editor
 
+### Reader
+Text files, the news and the AI's answers open in the same reader
+(`reader.py`): ↑/↓ a line, Space and `b` a page, `0`-`9` tenths of the text,
+Home/End, `/` finds a word, `q` closes. A file is read a piece at a time, so
+its size does not matter (a 1 MB book opens like a note), and for files of
+8 KB or more the place is kept.
+
+Books: `tools/to_text.py book.epub` on the computer makes a `book.txt` (EPUB
+without copy protection, or HTML); put it on the card with Transfer.
+
 ## Apps from the SD card
 `a` in the launcher lists every `.py` file in `/sd/apps` (and `/apps` on
 flash); Enter or the row's number runs it as `__main__`. When it ends (or
 on `sys.exit()`, Ctrl+C or an error, whose traceback stays on screen) a
-key brings the list back, and the modules it imported are unloaded.
+key brings the list back, and the modules it imported are unloaded. `n`
+starts a new app from a few lines and opens it in the editor, `e` edits one:
+write, Ctrl+S, Esc, Enter to try it.
 
 A header in the first five lines names the app:
 
@@ -793,6 +889,15 @@ may not stall a transfer for longer.
 `o` in the launcher, or `import settings; settings.show()`. ↑/↓ choose,
 ←/→ (or Enter) change, `q` back. Everything is kept in `/settings.json`.
 
+- **Wi-Fi**: the same screen as `w` in the launcher.
+- **Speed**: the processor from 150 MHz (standard) to 200; Enter opens it as
+  a dial. 200 makes everything a quarter to a third quicker. Measured on one
+  PicoCalc at the stock voltage: flash, SD card, keyboard, memory and Wi-Fi
+  without an error; yours may differ, so a speed whose start does not reach
+  the menu twice in a row is given up for 150. `f` on the dial also refreshes
+  the screen at twice the pace (23 pictures a second for 12), with the
+  panel's bus above its nominal speed: it asks whether the picture is clean
+  and goes back by itself without a `y`.
 - **Colours**: the theme (see "Look"), changed while you look at it.
 - **Screen brightness** (1-15) and **keyboard light** (off, 1-7): the
   keyboard controller forgets them when the PicoCalc is switched off, so
@@ -817,6 +922,8 @@ may not stall a transfer for longer.
   AI endpoint's key) to a server on the internet check its TLS certificate
   against five roots built into `pico_net.py` (Google Trust Services R1/R4,
   ISRG X1/X2/YE: api.anthropic.com, OpenRouter and Let's Encrypt sites).
+  GitHub and Grafana Cloud's metrics each have their one root (USERTrust ECC,
+  DigiCert G2), trusted for those hosts only.
   That costs 1.4-3.7 s per
   request and needs the clock set (the launcher sets it from NTP; the
   check tries once more itself). A server signed by another authority is
@@ -836,7 +943,9 @@ may not stall a transfer for longer.
   escape sequence could otherwise drive the firmware terminal past the
   end of the screen memory and corrupt the SD card.
 - Keys and passwords live in JSON files on flash, readable by anyone with
-  the device and a USB cable (as anything on it).
+  the device and a USB cable (as anything on it). Transfer serves the SD
+  card only, never them.
+- The Hue bridge's key is only ever sent to an address of a home network.
 
 ## Startup files on PicoCalc
 `boot.py` starts the screen, keyboard, SD card (`/sd`) and speakers. The
@@ -877,7 +986,13 @@ firmware; older driver builds keep it on flash. If yours is on flash, do
 ```
 import menu                # menu.run()
 import files               # files.b() files.v(path) files.e(path)
-import apps                # apps.l() apps.r(path) apps.ls()
+import reader              # reader.show_file(path)
+import apps                # apps.l() apps.r(path) apps.ls() apps.new(name)
+import homelab             # homelab.s() homelab.wake(mac)
+import home                # home.s()
+import router              # router.s()
+import speed               # speed.apply(200)
+import batlog              # batlog.left()
 import games               # games.s() games.play('tetris')
 import snake               # snake.p()
 import tetris              # tetris.p()
