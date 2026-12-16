@@ -294,8 +294,10 @@ read only); the public address it also offers is neither asked for nor shown.
   (`metrics:read`). Your own queries go in `"gauges"` and `"counts"`: three
   `["name", "PromQL"]` each, gauges in percent, counts good at 0.
 - **github**: your open pull requests with their checks, and the repositories
-  whose main branch fails. Use a fine-grained token with read-only access to
-  pull requests, commit statuses, checks and contents, with an expiry.
+  whose main branch fails. Use a fine-grained token with an expiry, for the
+  repositories you want to see only, with read-only access to pull requests,
+  commit statuses and contents (without contents, a private repository shows
+  no checks). Public repositories need no permission.
 - `r` asks again, `p` reads the pull requests' whole titles.
 
 It only reads. The tokens are in plain text on flash like every key here:

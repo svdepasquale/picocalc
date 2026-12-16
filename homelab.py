@@ -16,7 +16,7 @@ from pico_utils import ticks_diff as _ticks_diff, ticks_ms as _ticks_ms, wrap_te
 from pico_utils import BCYAN, BGREEN, BLUE, BRED, BWHITE, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 CONFIG_FILE = "homelab_config.json"
 GITHUB_URL = "https://api.github.com/graphql"
 MAX_BODY = 24576
@@ -194,7 +194,8 @@ def github(config):
         if not node:
             continue
         commits = node["commits"]["nodes"]
-        state = _check(commits[0]["commit"]) if commits else ""
+        # A commit the token may not read comes as null, beside the errors
+        state = _check(commits[0].get("commit")) if commits and commits[0] else ""
         pulls.append((_clean(node["repository"]["name"]), node["number"], _clean(node["title"]), state))
     failed = []
     seen = any([pull[3] for pull in pulls])

@@ -378,15 +378,16 @@ def test_github():
             "viewer": {"repositories": {"nodes": [repo("a", "FAILURE"), repo("b", None), {"name": "c", "defaultBranchRef": None}]}},
         }
     }
-    partial = dict(answer)
-    partial["errors"] = [{"message": "not for this token"}]
+    hidden = dict(_pull("private", None), commits={"nodes": [None]})  # a commit the token may not read
+    partial = {"errors": [{"message": "not for this token"}], "data": dict(answer["data"], search={"issueCount": 1, "nodes": [hidden]})}
     net = Net(answer, blind, partial, {"errors": [{"message": "Bad \x1b[2Jthing"}]})
     saved = swap(homelab, {"_http_module": lambda: net})
     try:
         count, pulls, failed, readable = homelab.github({"github": {"token": "t"}})
         check("counted", (count, failed, readable), (3, ["a"], True))
         check("no check seen is not all fine", homelab.github({"github": {"token": "t"}})[3], False)
-        check("nor is half an answer", homelab.github({"github": {"token": "t"}})[3], False)
+        half = homelab.github({"github": {"token": "t"}})
+        check("nor is half an answer, and the rest of it stays", (half[3], half[1][0][0], half[1][0][3], half[2]), (False, "private", "", ["a"]))
         check("the pull requests", [(p[0], p[1], p[3]) for p in pulls], [("one", 7, "SUCCESS"), ("two", 7, "")])
         check("no control codes from a title", "\x1b" in pulls[0][2], False)
         try:
