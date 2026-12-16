@@ -1129,6 +1129,7 @@ class Console:
             fb.fill_rect(0, 0, WIDTH, HEIGHT, bg)
             self.top = 2  # no header and no keys left to keep
             self.bottom = CON_ROWS
+            self.keys = None
 
 
 def _num(nums, index, default):

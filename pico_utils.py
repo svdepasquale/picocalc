@@ -897,7 +897,10 @@ def wait_key(prompt=None, keys=(("any key", "back"),)):
     # One-line prompt; erases itself after the key. Without a prompt of the
     # caller's (or with its keys) the footer shows it while gfx draws.
     con = _CONSOLE[0]
-    drawn = con is not None and (prompt is None or keys is _MORE) and con.footer((keys,))
+    rows = (keys,)
+    if keys is _MORE and con is not None and con.keys:
+        rows += ((),) * (len(con.keys) - 1)  # as high as the app's, which come back
+    drawn = con is not None and (prompt is None or keys is _MORE) and con.footer(rows)
     if not drawn:
         print(paint("-- any key --", GREY) if prompt is None else prompt, end="")
     try:

@@ -524,15 +524,15 @@ def test_console_backspace_and_edge():
         bars = [c for c in fake.calls if c[0] == "fill_rect" and c[5] == 1]
         check("a coloured run spans the screen", (bars[-1][1], bars[-1][3]), (0, 320))
         # the same with the screen's bytes there, where ASCII goes to row6()
-        gfx._RAW[0] = memoryview(bytearray(320 * 160))
+        gfx._RAW[0] = memoryview(bytearray((row_y(1) + 12) * 160))
         try:
             del fake.calls[:]
-            write(b"\x1b[3;1H\x1b[41m" + b"z" * pu.CON_COLS + b"\x1b[0m")
+            write(b"\x1b[1;1H\x1b[41m" + b"z" * pu.CON_COLS + b"\x1b[0m")
         finally:
             gfx._RAW[0] = None
         bars = [c[1:5] for c in fake.calls if c[0] == "fill_rect" and c[5] == 1]
         end = X + pu.CON_COLS * 6
-        check("its edges too", bars, [(0, row_y(3), X, 12), (end, row_y(3), 320 - end, 12)])
+        check("its edges too", bars, [(0, row_y(1), X, 12), (end, row_y(1), 320 - end, 12)])
 
     _console(body)
 
@@ -549,6 +549,17 @@ def test_pager_gives_the_keys_back():
                 pu.paged_lines(["line"] * 5, 2)
                 drawn = [c[1] for c in fake.calls if c[0] == "text"]
                 check("the pager's keys, then the app's", (b"more" in drawn, drawn[-3:]), (True, [b"result", b"q", b"back"]))
+            pu.footer((("a", "b"),), (("q", "back"),))
+            bottom = gfx.CON.bottom
+            lows = []
+            pu.read_key = lambda timeout_ms=None: lows.append(gfx.CON.bottom) or "enter"
+            pu.paged_lines(["line"] * 5, 2)
+            check("two rows of keys keep their room meanwhile", (lows, gfx.CON.bottom), ([bottom] * 2, bottom))
+            write(b"\x1b[2J")
+            del fake.calls[:]
+            pu.read_key = lambda timeout_ms=None: "enter"
+            pu.paged_lines(["line"] * 3, 2)
+            check("a cleared screen has no keys to give back", [c[1] for c in fake.calls if c[0] == "text"][-1], b"stop")
         finally:
             pu.read_key = real
 

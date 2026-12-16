@@ -593,8 +593,7 @@ def saved_screen():
         key, pos = _pu.pick("Saved networks", [_clean(name) for name in names], None, keys, pos or 0)
         if key == "d" and pos is not None:
             if _pu.confirm("Forget this network?", _clean(names[pos])):
-                # by place: a name of digits only would be read as one
-                if not forget(pos + 1):
+                if not _forget(names[pos]):
                     _pu.wait_key()
         elif key in ("q", "Q", "esc", "eof", "left"):
             return
@@ -612,7 +611,13 @@ def forget(name_or_index):
         pass
     if name is None and name_or_index in credentials:
         name = name_or_index  # also a name of digits only, like "12345678"
-    if name is None:
+    return _forget(name)
+
+
+def _forget(name):
+    # the network of exactly this name, read again: the file may have changed
+    credentials = load_credentials()
+    if name not in credentials:
         print("Not found.")
         return False
     del credentials[name]

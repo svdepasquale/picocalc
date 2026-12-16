@@ -239,6 +239,7 @@ def test_wifi_saved_forget():
         finally:
             pu.pick, pu.confirm = real
         check("the network confirmed is the one forgotten", (asked, wifi_manager.saved()), (["2"], ["Home"]))
+        check("one no longer saved is not found", (wifi_manager._forget("2"), wifi_manager.saved()), (False, ["Home"]))
     finally:
         wifi_manager.CREDENTIALS_FILE = saved
         rm_tmp(TMP)
