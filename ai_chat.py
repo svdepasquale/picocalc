@@ -1,6 +1,8 @@
 import gc
 
 from pico_utils import clean as _clean, clip as _clip, poll_key as _poll_key
+from pico_utils import clock_synced as _clock_synced, local_time as _local_time
+from pico_utils import read_line as _read_line
 from pico_utils import paged_print as _paged_print
 from pico_utils import paged_lines as _paged_lines, wrap_text as _wrap_text
 from pico_utils import preview_print as _preview_print
@@ -9,7 +11,7 @@ from pico_utils import load_json, save_json, http_module as _http_module, check_
 from pico_utils import http_request as _http_request, net_error as _net_error
 from pico_utils import ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
 from pico_utils import screen_header as _screen_header, clear_screen as _clear_screen
-from pico_utils import DISPLAY_WIDTH, footer as _footer
+from pico_utils import DISPLAY_WIDTH, PAGE_LINES, footer as _footer
 from pico_utils import paint as _paint, GREY, BCYAN
 
 try:
@@ -36,6 +38,11 @@ DEFAULT_SYSTEM_PROMPT = (
     " unless asked for more: it is read on a 52-column handheld screen."
 )
 MAX_SYSTEM_CHARS = 220
+# Claude searches the web by itself when a question needs it (set_web). The
+# basic tool: the newer one filters pages with code, more than a chat needs.
+WEB_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 2}
+WEB_PROMPT = " Search the web only when the answer depends on recent or changing facts."
+MAX_SOURCES = 3
 MAX_PROMPT_CHARS = 480
 MAX_OUTPUT_CHARS = 1400
 MAX_TOKENS = 1500  # an OpenAI-compatible server's replies
@@ -52,15 +59,16 @@ EFFORT_LIMITS = {
     "xhigh": (24000, 300),
     "max": (32000, 300),
 }
-MAX_LINE_BYTES = 8192  # one streamed line
+MAX_LINE_BYTES = 8192  # one streamed line: a longer one is skipped
 MAX_STREAM_MS = 120000  # a reply that streams longer is stopped (or twice the wait)
 KEY_POLL_MS = 50  # q/Esc while a reply streams
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 MAX_HISTORY_MESSAGES = 6
 _HISTORY = []
 _MEMORY_ENABLED = True
 _FALLBACKS = [True]  # False once the API refused the beta
 _STOP = [None]  # why the last reply ended (Claude's stop_reason)
+_SOURCES = []  # the pages the last reply cites
 MAX_VIEW_RESPONSES = 5
 VIEW_PREVIEW_CHARS = 180
 _LAST_RESPONSES = []
@@ -72,6 +80,7 @@ PRESET_PROMPTS = {
 _STOP_NOTES = {
     "max_tokens": "(cut: token limit)",
     "refusal": "(declined by the safety filter)",
+    "pause_turn": "(it stopped to think: ask it to go on)",
 }
 
 
@@ -85,18 +94,27 @@ def _render_response_summary(item, pos, total):
     _preview_print(_clip(item.get("answer", ""), VIEW_PREVIEW_CHARS), max_lines=4)
 
 
-def _render_response_detail(item, pos, total):
-    # One pager over all of it: two (question, then answer) put 33 rows on
-    # a 30-row screen before the first pause, the model and Q: scrolled off.
-    _screen_header("Answer", True, "{}/{}".format(pos + 1, total))
-    lines = [_paint(_clip(item.get("model", "?"), 24), GREY)]
-    lines.append("ms: {}".format(item.get("elapsed_ms", 0)))
-    lines.append("Q:")
-    lines.extend(_wrap_text(item.get("prompt", "")))
-    lines.append("---")
-    lines.append("A:")
+def _response_lines(item):
+    # A question and its answer, as screen lines
+    lines = []
+    mark = "> "
+    for line in _wrap_text(item.get("prompt", ""), DISPLAY_WIDTH - 2):
+        lines.append(_paint(mark + line, BCYAN))
+        mark = "  "
+    lines.append("")
     lines.extend(_wrap_text(item.get("answer", "")))
-    _paged_lines(lines)
+    for url in item.get("sources") or ():
+        lines.append(_paint(_clip(url, DISPLAY_WIDTH), GREY))
+    return lines
+
+
+def _render_response_detail(item, pos, total):
+    import reader
+
+    lines = _response_lines(item)
+    lines.append(_paint("{}, {} ms".format(_clip(item.get("model", "?"), 24), item.get("elapsed_ms", 0)), GREY))
+    reader.show_lines("Answer {}/{}".format(pos + 1, total), lines)
+    return True
 
 
 def _load_config():
@@ -210,6 +228,18 @@ def set_stream(on=True):
     return True
 
 
+def set_web(on=True):
+    """Let Claude search the web when a question needs it (default off; Tab
+    in the chat): ~10 s and a cent a search, plus the pages it reads (~10,000
+    tokens). The tool alone adds ~2,500 tokens to every question."""
+    config = _load_config()
+    config["web"] = bool(on)
+    if not save_json(CONFIG_FILE, config):
+        return False
+    print("Web search:", "on" if on else "off")
+    return True
+
+
 def clear_system_prompt():
     config = _load_config()
     if "system_prompt" in config:
@@ -258,6 +288,8 @@ def show_config():
     print("System:", has_system)
     print("Endpoint:", _clip(endpoint or "Claude", 44))
     print("Stream:", stream)
+    if not endpoint:
+        print("Web search:", bool(config.get("web")))
     return {
         "model": model,
         "effort": effort,
@@ -322,13 +354,14 @@ def _history_append(role, content):
         del _HISTORY[0]
 
 
-def _response_append(prompt_text, answer_text, model_name, elapsed_ms):
+def _response_append(prompt_text, answer_text, model_name, elapsed_ms, sources=()):
     _LAST_RESPONSES.append(
         {
             "prompt": _clip(prompt_text, MAX_PROMPT_CHARS),
             "answer": _clip(answer_text, MAX_OUTPUT_CHARS),
             "model": str(model_name),
             "elapsed_ms": int(elapsed_ms),
+            "sources": sources,
         }
     )
     while len(_LAST_RESPONSES) > MAX_VIEW_RESPONSES:
@@ -400,18 +433,27 @@ def view(index=1):
 
 def _iter_lines(raw):
     # Lines from a response body read in small chunks (no whole-body buffer).
-    # One line is capped: a body with no newline grew until MemoryError.
-    # 64 bytes a read: a socket read waits for its whole buffer. A read that
-    # ends no line yields b"", so the reader's q/Esc and time checks run
-    # between reads, not only between lines.
+    # A line over MAX_LINE_BYTES is skipped as it comes: a web search's
+    # results are one of ~19 KB, of no use here, and a body with no newline
+    # grew until MemoryError. 64 bytes a read: a socket read waits for its
+    # whole buffer. A read that ends no line yields b"", so the reader's
+    # q/Esc and time checks run between reads, not only between lines.
     buf = bytearray(64)
     view = memoryview(buf)
     pending = bytearray()
+    skipping = False
     while True:
         n = raw.readinto(buf)
         if not n:
             break
-        pending.extend(view[:n])
+        start = 0
+        if skipping:
+            start = buf.find(b"\n", 0, n) + 1
+            if not start:
+                yield b""
+                continue
+            skipping = False
+        pending.extend(view[start:n])
         start = 0
         while True:
             nl = pending.find(b"\n", start)
@@ -422,7 +464,8 @@ def _iter_lines(raw):
         if start:
             pending = pending[start:]
         elif len(pending) > MAX_LINE_BYTES:
-            raise ValueError("line too long")
+            pending = bytearray()
+            skipping = True
         else:
             yield b""
     if pending:
@@ -448,17 +491,40 @@ def _delta_text(event):
     return None
 
 
+def _cite(citation):
+    # One page a reply cites, for the line under it
+    url = citation.get("url") if isinstance(citation, dict) else None
+    if isinstance(url, str) and len(_SOURCES) < MAX_SOURCES:
+        url = _clip(_clean(url), 160)
+        if url not in _SOURCES:
+            _SOURCES.append(url)
+
+
+def _host(url):
+    # "https://www.example.com/a/b" -> "example.com"
+    host = url.split("://", 1)[-1].split("/", 1)[0]
+    return host[4:] if host.startswith("www.") else host
+
+
 def _note_event(event, kind, emit):
     # Claude's events around the text: True when the reply is over
     if kind == "message_stop":
         return True
+    if kind == "content_block_delta":
+        delta = event.get("delta")
+        if isinstance(delta, dict) and delta.get("type") == "citations_delta":
+            _cite(delta.get("citation"))
+        return False
     if kind == "message_delta":
         delta = event.get("delta")
         if isinstance(delta, dict) and isinstance(delta.get("stop_reason"), str):
             _STOP[0] = delta["stop_reason"]
     elif kind == "content_block_start":
         block = event.get("content_block")
-        if isinstance(block, dict) and block.get("type") == "fallback":
+        if isinstance(block, dict) and block.get("type") == "server_tool_use":
+            emit("\n")
+            print(_paint("(searching the web ...)", GREY))
+        elif isinstance(block, dict) and block.get("type") == "fallback":
             # the safety filter declined: another model goes on from here
             to = block.get("to")
             name = to.get("model") if isinstance(to, dict) else None
@@ -540,6 +606,7 @@ def _sse_text(raw, emit, limit_ms=MAX_STREAM_MS):
     parts = []
     size = 0
     _STOP[0] = None
+    _SOURCES[:] = []
     started = polled = _ticks_ms()
     try:
         for line in _iter_lines(raw):
@@ -649,6 +716,14 @@ def _request(config, model, max_tokens, temperature, messages, system_prompt, st
             "messages": messages,
             "output_config": {"effort": config.get("effort") or DEFAULT_EFFORT},
         }
+        web = stream and bool(config.get("web"))
+        if web:
+            payload["tools"] = [WEB_TOOL]
+        if _clock_synced():
+            t = _local_time()
+            system_prompt += " Today is {}-{:02d}-{:02d}.".format(t[0], t[1], t[2])
+        if web:
+            system_prompt += WEB_PROMPT
         if system_prompt:
             payload["system"] = system_prompt
         headers = {
@@ -704,6 +779,7 @@ def ask(prompt, model=None, max_tokens=None, temperature=None, use_memory=None):
     print(_paint(selected_model.split("/")[-1] + " ...", GREY))
     start_ms = _ticks_ms()
     _STOP[0] = None
+    _SOURCES[:] = []
 
     response = None
     text = None
@@ -776,9 +852,11 @@ def ask(prompt, model=None, max_tokens=None, temperature=None, use_memory=None):
         return None
 
     elapsed_ms = _ticks_diff(_ticks_ms(), start_ms)
-    print(_paint("{} ms".format(elapsed_ms), GREY))
+    if _SOURCES:
+        print(_paint(_clip("From " + ", ".join([_host(url) for url in _SOURCES]), DISPLAY_WIDTH), GREY))
+    print(_paint("{} s".format((elapsed_ms + 500) // 1000), GREY))
 
-    _response_append(prompt_text, text, selected_model, elapsed_ms)
+    _response_append(prompt_text, text, selected_model, elapsed_ms, list(_SOURCES))
 
     if use_mem:
         _history_append("user", prompt_text)
@@ -796,18 +874,59 @@ def _model_name():
     return _clip(name[7:] if name.startswith("claude-") else name, 18)
 
 
-def chat(with_view=False):
-    _screen_header("AI chat", True, _model_name())
-    _footer((("Enter", "send"), ("Esc", "stop a reply"), ("q Enter", "back")))
-    print(_paint("Type a question. An empty line goes back.", GREY))
+_CHAT_KEYS = (("Enter", "send"), ("\u2191", "read back"), ("Tab", "web"), ("Esc", "back"))
+
+
+def _chat_screen():
+    # The header, the keys and the end of the conversation so far
+    config = _load_config()
+    note = _model_name()
+    if not config.get("endpoint") and config.get("stream", True) and config.get("web"):
+        note += " + web"
+    _screen_header("AI chat", True, note)
+    _footer(_CHAT_KEYS)
+    if not _LAST_RESPONSES:
+        print(_paint("Type a question; q stops a reply. An empty line", GREY))
+        print(_paint("or Esc goes back.", GREY))
+        print("")
+        return
+    for line in _response_lines(_LAST_RESPONSES[-1])[-(PAGE_LINES - 4) :]:
+        print(line)
     print("")
+
+
+def _read_back():
+    # The whole conversation, from the last question
+    import reader
+
+    lines = []
+    last = 0
+    for item in _LAST_RESPONSES:
+        if lines:
+            lines.append("")
+        last = len(lines)
+        lines.extend(_response_lines(item))
+    reader.show_lines("AI chat", lines, (), last)
+
+
+def chat(with_view=False):
+    _chat_screen()
+    text = ""
     try:
         while True:
-            try:
-                prompt = input(_paint("> ", BCYAN)).strip()
-            except Exception:
-                prompt = ""
-
+            prompt = _read_line(_paint("> ", BCYAN), None, MAX_PROMPT_CHARS, text, ("up", "pgup", "tab"))
+            if type(prompt) is tuple:
+                key, text = prompt
+                if key == "tab":
+                    config = _load_config()
+                    config["web"] = not config.get("web")
+                    save_json(CONFIG_FILE, config)
+                elif _LAST_RESPONSES:
+                    _read_back()
+                _chat_screen()
+                continue
+            text = ""
+            prompt = (prompt or "").strip()
             if prompt == "" or prompt in ("q", "quit", "exit"):
                 break
 
@@ -850,6 +969,7 @@ def help():
     print("show_config() Show settings")
     print("set_endpoint(url,key,model) Local AI")
     print("set_stream(b) Stream replies")
+    print("set_web(b)    Web search")
     print("tip: import ai_chat as ai")
 
 

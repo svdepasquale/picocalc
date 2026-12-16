@@ -69,6 +69,9 @@ def _sent(req, n=0):
     return url, kw["headers"], ai.json.loads(kw["data"].decode())
 
 
+ai._clock_synced = lambda: False  # no date in the prompts sent, but where a test sets it
+
+
 # ── streams ─────────────────────────────────────
 
 
@@ -153,8 +156,11 @@ def test_stream_guards():
         ai._poll_key = lambda: None
         shown[:] = []
         got = []
-        check("endless line cut", ai._sse_text(ChunkRaw(b"x" * (ai.MAX_LINE_BYTES + 600), 256), got.append), "")
-        check("cut said", shown[-1], "Cut: line too long")
+        good = b'data: {"choices":[{"delta":{"content":"ok "}}]}\n'
+        check("endless line skipped", ai._sse_text(ChunkRaw(b"x" * (ai.MAX_LINE_BYTES + 600), 256), got.append), "")
+        big = good + b'data: {"results":"' + b"x" * (2 * ai.MAX_LINE_BYTES) + b'"}\n' + good
+        check("a long line between two", ai._sse_text(ChunkRaw(big, 64), got.append), "ok ok ")
+        check("nothing said", shown, [])
         shown[:] = []
         many = b"".join(b'data: {"choices":[{"delta":{"content":"abcdefghij"}}]}\n' for _ in range(200))
         text = ai._sse_text(ChunkRaw(many), lambda t: None)
@@ -340,12 +346,89 @@ def test_json_replies_and_one_pager():
     body = 'data: {"choices":[{"delta":{"content":"5\u20ac\\tok\u2026"}}]}\n\n'.encode()
     check("drawn widths", ai._sse_text(ChunkRaw(body), got.append), "5EUR    ok...")
     shown = []
-    saved = swap(ai, {"_paged_lines": shown.extend, "_screen_header": lambda *args: None})
+    import reader
+
+    saved = swap(reader, {"show_lines": lambda title, lines, *args: shown.extend(lines)})
     try:
-        ai._render_response_detail({"model": "m", "elapsed_ms": 7, "prompt": "q?", "answer": "a."}, 0, 1)
+        item = {"model": "m", "elapsed_ms": 7, "prompt": "q?", "answer": "a.", "sources": ["https://a.example/x"]}
+        waited = ai._render_response_detail(item, 0, 1)
+    finally:
+        unswap(reader, saved)
+    check("detail: one view", [plain(line) for line in shown], ["> q?", "", "a.", "https://a.example/x", "m, 7 ms"])
+    check("it waited for its key", waited, True)
+
+
+def _web_body():
+    def event(text):
+        return b"data: " + text + b"\n\n"
+
+    return (
+        event(b'{"type":"message_start","message":{"role":"assistant","content":[]}}')
+        + event(b'{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"s1","name":"web_search","input":{}}}')
+        + event(b'{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{}"}}')
+        + event(b'{"type":"content_block_start","index":1,"content_block":{"type":"web_search_tool_result","content":[{"encrypted_content":"' + b"A" * 9000 + b'"}]}}')
+        + event(b'{"type":"content_block_start","index":2,"content_block":{"type":"text","text":""}}')
+        + event(b'{"type":"content_block_delta","index":2,"delta":{"type":"citations_delta","citation":{"url":"https://www.news.example/a/1","title":"A"}}}')
+        + event(b'{"type":"content_block_delta","index":2,"delta":{"type":"citations_delta","citation":{"url":"https://www.news.example/a/1","title":"A"}}}')
+        + event(b'{"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"It rained."}}')
+        + event(b'{"type":"message_delta","delta":{"stop_reason":"end_turn"}}')
+        + event(b'{"type":"message_stop"}')
+    )
+
+
+def test_web_search():
+    req = ScriptedRequests([HttpResponse(200, _web_body()), HttpResponse(200, _web_body())])
+
+    def run():
+        ai._http_module = lambda: req
+        ai._clock_synced = lambda: True
+        ai._local_time = lambda: (2026, 3, 9, 1, 2, 3, 0, 0)
+        ai.ask("rain?")
+        check("off until asked for", "tools" in _sent(req)[2], False)
+        ai.set_web(True)
+        check("reply", ai.ask("rain?"), "It rained.")
+        sent = _sent(req, 1)[2]
+        check("the tool goes along", sent["tools"], [ai.WEB_TOOL])
+        check("the date too", "Today is 2026-03-09." in sent["system"], True)
+        check("the second turn is text only", [type(m["content"]) is str for m in sent["messages"]], [True] * 3)
+        check("sources kept once", ai._LAST_RESPONSES[-1]["sources"], ["https://www.news.example/a/1"])
+
+    saved = swap(ai, {"_clock_synced": None, "_local_time": None})
+    try:
+        out = [plain(line) for line in _with_ai({"key": "k"}, run)]
     finally:
         unswap(ai, saved)
-    check("detail: one pager", [plain(line) for line in shown], ["m", "ms: 7", "Q:", "q?", "---", "A:", "a."])
+    check("says it searches", "(searching the web ...)" in out, True)
+    check("says where from", "From news.example" in out, True)
+
+
+def test_chat_reads_back():
+    import reader
+
+    shown = []
+    del ai._LAST_RESPONSES[:]
+    ai._response_append("first?", "one", "m", 5)
+    ai._response_append("second?", "two", "m", 5)
+    asked = []
+    saved = swap(reader, {"show_lines": lambda title, lines, keys, pos: shown.append((lines, pos))})
+    saved_ai = swap(ai, {"ask": asked.append, "_load_config": lambda: {}})
+    saved_pu = pu.print if hasattr(pu, "print") else None
+    try:
+        pu.print = ai.print = lambda *args, **kw: None
+        keys_from(b"hi\x1b[A there\r\r")  # typed, up, typed on, sent; an empty line
+        ai.chat()
+    finally:
+        pu._key_byte = REAL_KEY_BYTE
+        del pu.print, ai.print
+        if saved_pu:
+            pu.print = saved_pu
+        unswap(ai, saved_ai)
+        unswap(reader, saved)
+        del ai._LAST_RESPONSES[:]
+    lines, pos = shown[0]
+    check("from the last question", plain(lines[pos]), "> second?")
+    check("all of it", [plain(line) for line in lines][:3], ["> first?", "", "one"])
+    check("what was typed stays", asked, ["hi there"])
 
 
 def test_network_errors_in_words():
