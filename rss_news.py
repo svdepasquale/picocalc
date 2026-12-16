@@ -1,4 +1,6 @@
 import gc
+import os
+import time
 
 from pico_utils import clean as _clean, clip as _clip
 from pico_utils import paged_lines as _paged_lines
@@ -10,7 +12,8 @@ from pico_utils import net_error as _net_error
 from pico_utils import ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
 from pico_utils import poll_key as _poll_key
 from pico_utils import screen_header as _screen_header
-from pico_utils import pick as _pick, wait_key as _wait_key
+from pico_utils import pick as _pick, wait_key as _wait_key, wifi_connected as _wifi_connected
+from pico_utils import clock_synced as _clock_synced
 from pico_utils import DISPLAY_WIDTH
 from pico_utils import drawn as _drawn, headline as _headline
 from pico_utils import paint as _paint, BCYAN, BWHITE, BYELLOW, GREY
@@ -34,7 +37,7 @@ MAX_SUMMARY_CHARS = 480
 DEFAULT_PREVIEW_CHARS = 110
 DEFAULT_ITEMS_PER_FEED = 2
 MAX_FEEDS = 12
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 
 DEFAULT_FEEDS = [
     {"name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
@@ -120,9 +123,8 @@ def _render_news_summary(item, pos, total, preview_chars=DEFAULT_PREVIEW_CHARS):
 
 
 def _render_news_detail(item, pos, total):
-    # one list, one pager: a pager per field scrolled the lines above a
-    # long summary off the screen before the first prompt
-    _screen_header("Article", True, "{}/{}".format(pos + 1, total))
+    import reader
+
     lines = [_paint(_clip(item.get("source", "?"), 40), BCYAN)]
     if item.get("date"):
         lines.append(_paint(_clip(_short_date(item["date"]), 40), GREY))
@@ -138,7 +140,20 @@ def _render_news_detail(item, pos, total):
     if link:
         lines.append("")
         lines.extend([_paint(line, GREY) for line in _wrap_text(link)])
-    _paged_lines(lines)
+    title = "Article {}/{}".format(pos + 1, total)
+    keys = (("f", "full text"),) if item.get("mf_id") else ()
+    at = 0
+    while True:
+        key, at = reader.show_lines(title, lines, keys, at)
+        if key != "f":
+            return True
+        _screen_header(title)
+        full = _mf_article(item["mf_id"])
+        if full is None:
+            _wait_key()
+        else:
+            reader.show_lines(_clip(item.get("title") or title, DISPLAY_WIDTH), full)
+            del full
 
 
 def _load_config():
@@ -847,9 +862,8 @@ def mf_setup(url, token, digest=None):
     config = {"url": base, "token": key}
     old = load_json(MF_CONFIG_FILE)
     if isinstance(old, dict):
-        for name in ("topics", "digests"):  # a new key keeps mf_topics() and the count
-            if name in old:
-                config[name] = old[name]
+        if "topics" in old:  # a new key keeps mf_topics()
+            config["topics"] = old["topics"]
     if digest:
         config["digest"] = str(digest).strip()
     if not save_json(MF_CONFIG_FILE, config):
@@ -868,10 +882,9 @@ def _mf_config(quiet=False):
 
 
 def mf_topics(*names):
-    """mf_topics('News', 'Tech'): News lists only the digests of these topics,
-    the newest of each (a digest's title starts with its topic: 'Tech · 11
-    dicembre'), and stops reading the category once it has them all.
-    mf_topics('') lists every digest again; mf_topics() shows the setting."""
+    """mf_topics('News', 'Tech'): News lists only the digests of these topics (a
+    digest's title starts with its topic: 'Tech · 11 dicembre'). mf_topics('')
+    lists every digest again; mf_topics() shows the setting."""
     config = _mf_config()
     if config is None:
         return None
@@ -1064,7 +1077,7 @@ def _mf_mark(config, ids):
 
 def mf_done():
     """Mark the entries fetched by mf() as read on the server."""
-    ids = [item["mf_id"] for item in _LAST_ITEMS if item.get("mf_id")]
+    ids = [item["mf_id"] for item in _LAST_ITEMS if item.get("mf_id") and not item.get("done")]
     if not ids:
         print("No Miniflux entries loaded.")
         return False
@@ -1072,29 +1085,115 @@ def mf_done():
     if config is None or not _mf_mark(config, ids):
         return False
     for item in _LAST_ITEMS:
-        item.pop("mf_id", None)
+        item["done"] = True
     print("Marked read:", len(ids))
     return True
 
 
+def _json_text(buf, got, name):
+    # The string value of `name` in the JSON in buf[:got], alone: the rest is
+    # not parsed. One cut by the cap ends at its last whole word.
+    mark = ('"' + name + '":').encode()
+    start = buf.find(mark, 0, got)
+    if start < 0:
+        return None
+    start += len(mark)
+    while start < got and buf[start] == 32:
+        start += 1
+    if start >= got or buf[start] != 34:  # null
+        return None
+    start += 1
+    end = start
+    while True:
+        end = buf.find(b'"', end, got)
+        if end < 0:
+            end = buf.rfind(b" ", start, got)  # no escape has a space in it
+            if end < 0:
+                return None
+            break
+        k = end
+        while buf[k - 1] == 92:
+            k -= 1
+        if not (end - k) & 1:
+            break
+        end += 1
+    buf[end] = 34
+    view = memoryview(buf)[start - 1 : end + 1]
+    try:
+        return json.loads(view)
+    except TypeError:  # CPython wants bytes
+        return json.loads(bytes(view))
+
+
+def _mf_article(entry_id):
+    # The whole article, as screen lines: Miniflux reads it on the site. None
+    # (said why) when it can't. Nothing is changed on the server.
+    config = _mf_config()
+    if config is None or not check_wifi():
+        return None
+    requests = _http_module()
+    if requests is None:
+        return None
+    print("Miniflux> full text")
+    response = None
+    try:
+        try:
+            buf = _buffer(MF_MAX_BYTES)
+        except MemoryError:
+            buf = _buffer(MF_MIN_BYTES)
+        response = _http_request(
+            requests,
+            "GET",
+            "{}/v1/entries/{}/fetch-content".format(config["url"], entry_id),
+            headers={"X-Auth-Token": config["token"]},
+        )
+        status = response.status_code
+        if status != 200:
+            print("The site gave no text (HTTP {}).".format(status))
+            return None
+        buf, got = _read_capped(response, buf)
+        _close(response)
+        response = None
+        text = _json_text(buf, got, "content")
+        del buf
+        gc.collect()
+        blocks = _digest_text(text.split("<")) if text else None
+        del text
+        if not blocks:
+            print("The site gave no text.")
+            return None
+        return _digest_lines(blocks)
+    except MemoryError:
+        print("Out of memory.")
+    except Exception as error:
+        print("Fetch err:", _net_error(error))
+    finally:
+        _close(response)
+    return None
+
+
 # ── Miniflux: digests ───────────────────────────
 # A category of daily digests (one entry per topic, e.g. "News · 11
-# dicembre"), named by mf_setup's digest: News opens them first. One request
-# lists them, cut into entries as the JSON arrives (_mf_split): nine digests
-# were ~97 KB of JSON and ~130 KB parsed whole, one entry ~14 KB (measured
-# 2026-12-11). Each digest's text is kept as short blocks (_digest_text)
-# while they fit; else only the titles, and a text is fetched when opened.
+# dicembre"), named by mf_setup's digest: News opens on them. They are kept
+# as text files, on the card or a few on the flash, with an index: the list
+# opens at once, also with no Wi-Fi, and only the new ones are asked for
+# (after_entry_id). The answer is cut into entries as the JSON arrives
+# (_mf_split): nine digests were ~97 KB of JSON, one ~14 KB (2026-12-11).
 
-MF_DIGESTS = 9  # listed, newest first (mf_setup's config: "digests")
+MF_DIR = "/sd/news"
+MF_DIR_FLASH = "/news"  # no card
+MF_KEEP = 120  # digests kept on the card
+MF_KEEP_FLASH = 9
+MF_FIRST = 40  # fetched the first time, newest first
+MF_FRESH_S = 3 * 3600  # older than this, the list looks for new ones by itself
 MF_ENTRY_BYTES = 24576  # one entry's JSON at most: a bigger one is left out
 MF_READ_BYTES = 1024  # a socket read
 MF_CATEGORY_BYTES = 16384  # the category list
 MF_DIGEST_CHARS = 12000  # of one digest's text
-_DIGESTS = []
 _BACK = ("q", "Q", "esc", "eof", "left")
 _DIGEST_KEYS = (
-    (("↑↓", "choose"), ("Enter", "read"), ("d", "mark read")),
-    (("f", "feeds"), ("r", "reload"), ("q", "back")),
+    (("Enter", "read"), ("d", "mark read"), ("D", "all read"), ("q", "back")),
+    (("t", "topic"), ("r", "look for new"), ("f", "feeds")),
 )
 
 
@@ -1299,20 +1398,8 @@ def _digest_lines(blocks):
     return lines
 
 
-def _topic(title, topics):
-    # The one of topics (lower case) that title starts with, as a word
-    # ("Tech · 11 dicembre" is Tech's, "Technica · ..." is not); None if none
-    low = title.lower()
-    for topic in topics:
-        if low.startswith(topic) and (len(low) == len(topic) or not low[len(topic)].isalpha()):
-            return topic
-    return None
-
-
-def _digest_item(view, with_text=True, topics=None):
-    # A digest from one entry's JSON: id, title, unread and its text blocks
-    # (None when left for later: _digest_fetch gets it alone). With topics
-    # (lower case), one of another topic is None, before its text is made.
+def _digest_item(view):
+    # A digest from one entry's JSON: (id, title, unread, its text blocks)
     try:
         try:
             entry = json.loads(view)
@@ -1322,24 +1409,14 @@ def _digest_item(view, with_text=True, topics=None):
         return None
     if not isinstance(entry, dict) or not isinstance(entry.get("id"), int):
         return None
-    title = str(entry.get("title") or "(no title)")
-    topic = _topic(title, topics) if topics else None
-    if topics and topic is None:
-        return None
+    title = _clean_text(str(entry.get("title") or "(no title)"), MAX_TITLE_CHARS, html=False)
+    number = entry["id"]
+    unread = entry.get("status") == "unread"
     content = entry.get("content")
-    item = {
-        "id": entry["id"],
-        "title": _clean_text(title, MAX_TITLE_CHARS, html=False),
-        "unread": entry.get("status") == "unread",
-        "blocks": None,
-        "topic": topic,
-    }
     del entry  # the rest of it (the feed's settings) before the text is made
-    if with_text:
-        parts = content.split("<") if isinstance(content, str) else [""]
-        del content
-        item["blocks"] = _digest_text(parts)
-    return item
+    parts = content.split("<") if isinstance(content, str) else [""]
+    del content
+    return number, title, unread, _digest_text(parts)
 
 
 def _mf_category(config, requests, fresh=False):
@@ -1366,32 +1443,107 @@ def _mf_category(config, requests, fresh=False):
     return None
 
 
-def _mf_topics(config):
-    # mf_topics()' list, lower case, each once: [] for every digest
+def _topics(config):
+    # mf_topics()' list, lower case: [] for every digest
     topics = config.get("topics")
     if not isinstance(topics, list):
         return []
-    out = []
-    for topic in topics:
-        low = str(topic).strip().lower()
-        if low and low not in out:
-            out.append(low)
-    return out
+    return [str(topic).strip().lower() for topic in topics]
 
 
-def _mf_digests(config, requests, cat):
-    # (status, digests, entries read) of the category's newest entries; with
-    # mf_topics() set, the newest of each of those topics, and the reading
-    # stops once it has them all
+def _topic(title):
+    # "Tech · 11 dicembre" -> "Tech"
+    return title.split("\xb7", 1)[0].strip()
+
+
+class _Shelf:
+    # The digests kept, newest first: [id, title, unread] each, the text of
+    # one in <id>.txt, a block a line.
+
+    def __init__(self, config):
+        card = _is_dir("/sd")
+        self.folder = MF_DIR if card else MF_DIR_FLASH
+        self.most = MF_KEEP if card else MF_KEEP_FLASH
+        self.of = "{} {}".format(config["url"], config["digest"])
+        self.items = []
+        self.synced = 0
+        self.changed = False
+        data = load_json(self.folder + "/index.json")
+        if isinstance(data, dict) and isinstance(data.get("items"), list):
+            if data.get("of") == self.of:
+                self.items = [item for item in data["items"] if isinstance(item, list) and len(item) == 3]
+                self.synced = data.get("synced") if isinstance(data.get("synced"), int) else 0
+            else:  # another server's or category's
+                self.items = data["items"]
+                self._drop(0)
+
+    def _path(self, number):
+        return "{}/{}.txt".format(self.folder, number)
+
+    def _drop(self, keep):
+        for item in self.items[keep:]:
+            try:
+                os.remove(self._path(item[0]))
+            except (OSError, TypeError, IndexError):
+                pass
+        del self.items[keep:]
+
+    def save(self):
+        if not self.changed:
+            return
+        self.changed = False
+        self._drop(self.most)
+        if not _is_dir(self.folder):
+            os.mkdir(self.folder)
+        save_json(self.folder + "/index.json", {"of": self.of, "synced": self.synced, "items": self.items})
+
+    def write(self, number, blocks):
+        if not _is_dir(self.folder):
+            os.mkdir(self.folder)
+        with open(self._path(number), "w") as f:
+            for block in blocks:
+                f.write(block)
+                f.write("\n")
+
+    def add(self, digest, newest):
+        # its text first: what the index names is whole
+        number, title, unread, blocks = digest
+        for item in self.items:
+            if item[0] == number:
+                return
+        self.write(number, blocks)
+        item = [number, title, unread]
+        if newest:
+            self.items.insert(0, item)
+        else:
+            self.items.append(item)
+        self.changed = True
+
+    def read(self, number):
+        # The blocks of one, None when its file is gone
+        try:
+            with open(self._path(number)) as f:
+                return f.read().rstrip("\n").split("\n")
+        except (OSError, ValueError):
+            return None
+
+
+def _is_dir(path):
     try:
-        limit = max(1, min(20, int(config.get("digests", MF_DIGESTS))))
-    except (TypeError, ValueError):
-        limit = MF_DIGESTS
-    topics = _mf_topics(config)
-    wanted = list(topics)  # those not found yet
-    path = "/v1/entries?category_id={}&order=published_at&direction=desc&limit={}".format(cat, limit)
-    items = []
-    lean = [False]
+        return (os.stat(path)[0] & 0x4000) != 0
+    except OSError:
+        return False
+
+
+def _digests_fetch(config, requests, cat, shelf):
+    # (status, entries read) of the new digests, each on the shelf as it comes
+    path = "/v1/entries?category_id={}&order=id".format(cat)
+    grow = bool(shelf.items)
+    if grow:
+        # oldest first: stopped half way, the next time goes on from there
+        path += "&direction=asc&limit=100&after_entry_id={}".format(shelf.items[0][0])
+    else:
+        path += "&direction=desc&limit={}".format(min(MF_FIRST, shelf.most))
     seen = [0]
     buf = _buffer(MF_ENTRY_BYTES)  # a MemoryError here comes before any request
     response = None
@@ -1399,29 +1551,17 @@ def _mf_digests(config, requests, cat):
     def keep(view):
         # garbage out first: the entry's strings then grow in place, where
         # on a heap left with holes a 10 KB one failed with 247 KB free
-        # (unix port, 2026-12-11). Nine calls in a load of seconds.
+        # (unix port, 2026-12-11)
         gc.collect()
         seen[0] += 1
-        item = None
-        if not lean[0]:
-            try:
-                item = _digest_item(view, True, wanted)
-            except MemoryError:
-                # no room for every text: titles only from here, and each
-                # text is fetched alone when it is opened
-                lean[0] = True
-                for kept in items:
-                    kept["blocks"] = None
-                gc.collect()
-        if lean[0] and item is None:
-            item = _digest_item(view, False, wanted)
-        if item is None:
-            return False
-        items.append(item)
-        if not topics:
-            return False
-        wanted.remove(item["topic"])  # a second one of it is older
-        return not wanted
+        digest = _digest_item(view)
+        if digest is not None:
+            shelf.add(digest, grow)
+            print(_clip(digest[1], DISPLAY_WIDTH))
+        if _poll_key() in ("q", "Q", "esc"):
+            print("Stopped.")
+            return True
+        return False
 
     try:
         response = _http_request(
@@ -1432,63 +1572,54 @@ def _mf_digests(config, requests, cat):
             _mf_split(response.raw, buf, keep)
     finally:
         _close(response)
-    del buf
-    gc.collect()
-    return status, items, seen[0]
+    return status, seen[0]
 
 
-def _load_digests():
-    # Fetches the digests into _DIGESTS: False (said why) when it could not.
-    global _DIGESTS
-    config = _mf_config()
-    if config is None or not check_wifi():
-        return False
-    if not config.get("digest"):
-        print("No digest category: mf_setup(url, key, category)")
-        return False
+def _digests_sync(config, shelf):
+    # Looks for new digests: how many came, None (said why) when it could not
+    if not check_wifi():
+        return None
     requests = _http_module()
     if requests is None:
-        return False
-    print("Miniflux> digests")
-    _DIGESTS = []
+        return None
+    print("Looking for new digests (q stops) ...")
+    before = len(shelf.items)
     try:
         fresh = False
         while True:
             cat = _mf_category(config, requests, fresh)
             if cat is None:
-                return False
-            status, items, seen = _mf_digests(config, requests, cat)
+                return None
+            status, seen = _digests_fetch(config, requests, cat, shelf)
             if status == 401:
                 print("Miniflux: bad API key (not retrying).")
-                return False
+                return None
             if status != 200:
                 print("HTTP:", status)
-                return False
-            if seen or fresh or not config.get("digest_id"):
+                return None
+            if seen or fresh or shelf.items or not config.get("digest_id"):
                 break
-            # no entry at all under the kept id: the category may be new (a
-            # list with none of mf_topics()' is no sign of that)
-            fresh = True
+            fresh = True  # nothing under the kept id: the category may be new
+        if _clock_synced():
+            shelf.synced = int(time.time())
+            shelf.changed = True
+        return len(shelf.items) - before
     except MemoryError:
         print("Out of memory.")
-        return False
     except Exception as error:
         print("Fetch err:", _net_error(error))
-        return False
-    if not items:
-        topics = config.get("topics")
-        if isinstance(topics, list) and topics:
-            print("No digests of:", _clip(_clean(", ".join(str(t) for t in topics)), 36))
-        else:
-            print("No digests yet.")
-        return False
-    _DIGESTS = items
-    return True
+    finally:
+        gc.collect()
+        try:
+            shelf.save()
+        except OSError as error:
+            print("Can't keep them:", error)
+    return None
 
 
-def _digest_fetch(item):
-    # One digest's text blocks, fetched alone: when the list's did not fit.
-    # None (said why) when it could not; a MemoryError is the caller's.
+def _digest_fetch(number):
+    # One digest's text blocks, fetched alone: its file is gone. None (said
+    # why) when it could not.
     config = _mf_config()
     if config is None or not check_wifi():
         return None
@@ -1498,9 +1629,7 @@ def _digest_fetch(item):
     print("Miniflux> digest")
     gc.collect()
     try:
-        status, data = _mf_get(config, requests, "/v1/entries/{}".format(item["id"]), MF_ENTRY_BYTES)
-    except MemoryError:
-        raise
+        status, data = _mf_get(config, requests, "/v1/entries/{}".format(number), MF_ENTRY_BYTES)
     except Exception as error:
         print("Fetch err:", _net_error(error))
         return None
@@ -1512,87 +1641,122 @@ def _digest_fetch(item):
         return None
     content = data.get("content")
     del data
-    parts = content.split("<") if isinstance(content, str) else [""]
-    del content
-    return _digest_text(parts)
+    return _digest_text(content.split("<") if isinstance(content, str) else [""])
 
 
-def _digest_read(item):
-    lines = None
-    for retry in (False, True):
-        try:
-            blocks = item["blocks"]
+def _digest_read(shelf, item, more):
+    # Shows one: the key that left it, "n" for the next (more: there is one)
+    import reader
+
+    gc.collect()
+    try:
+        blocks = shelf.read(item[0])
+        if blocks is None:
+            _screen_header("Digest")
+            blocks = _digest_fetch(item[0])
             if blocks is None:
-                blocks = _digest_fetch(item)
-                if blocks is None:
-                    _wait_key()
-                    return
-            lines = _digest_lines(blocks)
-            break
-        except MemoryError:
-            blocks = None
-            if retry:
-                print("Out of memory.")
                 _wait_key()
-                return
-            # the other digests' texts make room: each is fetched when opened
-            for other in _DIGESTS:
-                if other is not item:
-                    other["blocks"] = None
-            gc.collect()
-    del blocks
-    _screen_header(_clip(item["title"], DISPLAY_WIDTH - 2))
-    _paged_lines(lines)
-    _wait_key()
+                return "q"
+            shelf.write(item[0], blocks)
+        lines = _digest_lines(blocks)
+        del blocks
+    except (MemoryError, OSError) as error:
+        print("Can't read it:", _net_error(error))
+        _wait_key()
+        return "q"
+    if item[2]:
+        item[2] = False  # here; d tells the server
+        shelf.changed = True
+    return reader.show_lines(item[1], lines, (("n", "next"),) if more else ())[0]
 
 
-def _digest_marks():
+def _digest_marks(items):
     # a page for an unread one, a tick for a read one
     if _drawn() is None:
         return None
     import icons
 
-    return [(icons.S_FILE, BYELLOW) if item["unread"] else (icons.S_CHECK, GREY) for item in _DIGESTS]
+    return [(icons.S_FILE, BYELLOW) if item[2] else (icons.S_CHECK, GREY) for item in items]
 
 
-def _digest_done(item):
-    config = _mf_config()
-    if config is not None and _mf_mark(config, [item["id"]]):
-        item["unread"] = False
+def _digests_done(config, shelf, items):
+    # Marks them read on the server too
+    _screen_header("Digests")
+    if _mf_mark(config, [item[0] for item in items]):
+        for item in items:
+            item[2] = False
+        shelf.changed = True
+    else:
+        _wait_key()
 
 
 def digests(show=True):
     """The digests of mf_setup's digest category, newest first: a list to
-    read them one by one (Enter), mark one read (d), or go to the RSS feeds
-    (f). Returns the key that left the list ("q" or "f"), the count with
-    show=False, None when they could not be fetched (said why). Leaving the
-    list lets their texts go: it is fetched again next time."""
-    global _DIGESTS
+    read them (Enter), mark one or all read on the server (d, D), see one
+    topic (t), look for new ones (r) or go to the RSS feeds (f). Returns the
+    key that left it ("q" or "f"), the count with show=False, None when
+    there is none to show (said why)."""
+    config = _mf_config()
+    if config is None:
+        return None
+    if not config.get("digest"):
+        print("No digest category: mf_setup(url, key, category)")
+        return None
+    shelf = _Shelf(config)
+    chosen = _topics(config)
+    look = not shelf.items or (_clock_synced() and abs(time.time() - shelf.synced) > MF_FRESH_S and _wifi_connected())
+    topic = None  # t: this one only
+    pos = 0
     try:
         while True:
-            if not _load_digests():
+            if look:
+                look = False
+                _screen_header("Digests")
+                if _digests_sync(config, shelf) is None:
+                    if not shelf.items:
+                        return None
+                    _wait_key()
+                pos = 0
+            items = [item for item in shelf.items if not chosen or _topic(item[1]).lower() in chosen]
+            topics = []
+            for item in items:
+                if _topic(item[1]) not in topics:
+                    topics.append(_topic(item[1]))
+            if topic in topics:
+                items = [item for item in items if _topic(item[1]) == topic]
+            else:
+                topic = None
+            if not items:
+                print("No digests yet.")
                 return None
             if not show:
-                return len(_DIGESTS)
-            pos = 0
-            while True:
-                labels = [item["title"] for item in _DIGESTS]
-                hints = ["new" if item["unread"] else "" for item in _DIGESTS]
-                key, pos = _pick("Digests", labels, hints, _DIGEST_KEYS, pos, _digest_marks())
-                if key in ("enter", "right"):
-                    _digest_read(_DIGESTS[pos])
-                elif key == "d":
-                    _digest_done(_DIGESTS[pos])
-                elif key == "f":
-                    return "f"
-                elif key == "r":
-                    break
-                elif key in _BACK:
-                    return "q"
+                return len(items)
+            labels = [item[1] for item in items]
+            hints = ["new" if item[2] else "" for item in items]
+            key, pos = _pick("Digests" if topic is None else topic, labels, hints, _DIGEST_KEYS, pos, _digest_marks(items))
+            if key in ("enter", "right"):
+                while _digest_read(shelf, items[pos], pos + 1 < len(items)) == "n":
+                    pos += 1
+            elif key == "d":
+                _digests_done(config, shelf, [items[pos]])
+            elif key == "D":
+                _digests_done(config, shelf, [item for item in items if item[2]] or [items[pos]])
+            elif key == "t":
+                at = topics.index(topic) + 1 if topic else 0
+                topic = topics[at] if at < len(topics) else None
+                pos = 0
+            elif key == "r":
+                look = True
+            elif key == "f":
+                return "f"
+            elif key in _BACK:
+                return "q"
     finally:
-        if show:
-            _DIGESTS = []
-            gc.collect()
+        try:
+            shelf.save()
+        except OSError:
+            pass
+        gc.collect()
 
 
 def add_feed_prompt():

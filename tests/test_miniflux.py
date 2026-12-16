@@ -42,16 +42,31 @@ _MF_BODY = (
 )
 
 
+SHELF = HERE + "/_tmp_news"
+
+
 def _with_miniflux(fn, config=None):
-    saved = (rss_news.MF_CONFIG_FILE, rss_news.check_wifi, rss_news._http_module, rss_news._LAST_ITEMS, rss_news._DIGESTS)
-    rss_news.MF_CONFIG_FILE = TMP
-    rss_news.check_wifi = lambda: True
+    saved = swap(
+        rss_news,
+        {
+            "MF_CONFIG_FILE": TMP,
+            "check_wifi": lambda: True,
+            "_http_module": None,
+            "_LAST_ITEMS": [],
+            "MF_DIR": SHELF,
+            "MF_DIR_FLASH": SHELF,
+            "_poll_key": lambda: None,
+            "_screen_header": lambda *args: None,
+        },
+    )
+    rm_tree(SHELF) if rss_news._is_dir(SHELF) else None
     try:
         pu.save_json(TMP, config or {"url": "https://feed.example", "token": "k"})
         fn()
     finally:
-        (rss_news.MF_CONFIG_FILE, rss_news.check_wifi, rss_news._http_module, rss_news._LAST_ITEMS, rss_news._DIGESTS) = saved
+        unswap(rss_news, saved)
         rm_tmp(TMP)
+        rm_tree(SHELF) if rss_news._is_dir(SHELF) else None
 
 
 def test_miniflux_fetch_and_mark():
@@ -228,44 +243,59 @@ def test_digest_split():
             count = rss_news._mf_split(ChunkRaw(body, 5), bytearray(size), lambda v: got.append(rss_news._digest_item(v)))
             runs[(read, size)] = got
             want = [1, 2, 3] if size > 3400 else [1, 3]  # an entry bigger than the buffer is left out
-            check("split ids {}/{}".format(read, size), [item["id"] for item in got], want)
+            check("split ids {}/{}".format(read, size), [item[0] for item in got], want)
             check("split count {}/{}".format(read, size), count, len(want))
     finally:
         rss_news.MF_READ_BYTES = saved
     got = runs[(7, 4096)]
-    check("title with quotes and brackets", got[1]["title"], tricky)
-    check("title with a dot", got[2]["title"], "Tre \u00b7 11 dicembre")
-    check("blocks", got[0]["blocks"], _DIGEST_BLOCKS)
-    check("unread", got[0]["unread"], True)
+    check("title with quotes and brackets", got[1][1], tricky)
+    check("title with a dot", got[2][1], "Tre \u00b7 11 dicembre")
+    check("unread, its blocks", got[0][2:], (True, _DIGEST_BLOCKS))
     bad = b'{"entries":[{"id":1,"title":"x" broken},{"id":4,"title":"ok","content":"","status":"read"}]}'
     got = []
     rss_news._mf_split(ChunkRaw(bad), bytearray(512), lambda v: got.append(rss_news._digest_item(v)))
-    check("bad entry skipped", [(i["id"], i["unread"]) for i in got if i], [(4, False)])
+    check("bad entry skipped", [(i[0], i[2]) for i in got if i], [(4, False)])
 
 
 def _digest_config():
     return {"url": "https://feed.example", "token": "k", "digest": "Briefs"}
 
 
-def test_digests_fetch_and_cache():
+def _kept():
+    return pu.load_json(SHELF + "/index.json")["items"]
+
+
+def test_digests_are_kept():
     cats = HttpResponse(200, b'[{"id":3,"title":"News"},{"id":12,"title":"briefs"}]')
-    body = _digest_body([_entry(10, "News · 11 dicembre"), _entry(11, "Tech · 11 dicembre", status="read")])
+    # the first time, newest first; then only what came after it, oldest first
+    first = _digest_body([_entry(11, "Tech · 11 dicembre", status="read"), _entry(10, "News · 11 dicembre")])
+    then = _digest_body([_entry(20, "News · 12 dicembre"), _entry(21, "Tech · 12 dicembre")])
 
     def run():
-        req = ScriptedRequests([cats, HttpResponse(200, body), HttpResponse(200, body)])
+        req = ScriptedRequests([cats, HttpResponse(200, first), HttpResponse(200, then)])
         rss_news._http_module = lambda: req
         check("has digests", rss_news.has_digests(), True)
         check("two digests", rss_news.digests(show=False), 2)
-        check("titles", [d["title"] for d in rss_news._DIGESTS], ["News · 11 dicembre", "Tech · 11 dicembre"])
-        check("unread marks", [d["unread"] for d in rss_news._DIGESTS], [True, False])
+        check("newest first", _kept(), [[11, "Tech · 11 dicembre", False], [10, "News · 11 dicembre", True]])
         check("category looked up", req.calls[0][1], "https://feed.example/v1/categories")
-        check("entries asked", req.calls[1][1], "https://feed.example/v1/entries?category_id=12&order=published_at&direction=desc&limit=9")
+        check("entries asked", req.calls[1][1], "https://feed.example/v1/entries?category_id=12&order=id&direction=desc&limit=9")
         check("key sent", req.calls[1][2]["headers"]["X-Auth-Token"], "k")
         check("id kept", pu.load_json(TMP).get("digest_id"), 12)
-        rss_news.digests(show=False)
-        check("next time: one request", len(req.calls), 3)
+        with open(SHELF + "/10.txt") as f:
+            check("its text, a block a line", f.read().split("\n")[:-1], _DIGEST_BLOCKS)
+        rss_news._wifi_connected = lambda: False
+        check("no Wi-Fi: the ones kept", (rss_news.digests(show=False), len(req.calls)), (2, 2))
+        config = rss_news._mf_config()
+        shelf = rss_news._Shelf(config)
+        check("new ones", rss_news._digests_sync(config, shelf), 2)
+        check("only those asked for", req.calls[2][1], "https://feed.example/v1/entries?category_id=12&order=id&direction=asc&limit=100&after_entry_id=11")
+        check("on top", [item[0] for item in _kept()], [21, 20, 11, 10])
 
-    _with_miniflux(run, _digest_config())
+    saved = swap(rss_news, {"_wifi_connected": lambda: True})
+    try:
+        _with_miniflux(run, _digest_config())
+    finally:
+        unswap(rss_news, saved)
 
     def stale():
         # nothing under the kept id: the category is looked up again
@@ -273,7 +303,7 @@ def test_digests_fetch_and_cache():
         config["digest_id"] = 5
         pu.save_json(TMP, config)
         empty = HttpResponse(200, b'{"total":0,"entries":[]}')
-        req = ScriptedRequests([empty, HttpResponse(200, b'[{"id":30,"title":"Briefs"}]'), HttpResponse(200, body)])
+        req = ScriptedRequests([empty, HttpResponse(200, b'[{"id":30,"title":"Briefs"}]'), HttpResponse(200, first)])
         rss_news._http_module = lambda: req
         check("found again", rss_news.digests(show=False), 2)
         check("new id kept", pu.load_json(TMP).get("digest_id"), 30)
@@ -289,117 +319,133 @@ def test_digests_fetch_and_cache():
     _with_miniflux(lambda: check("no digest set", rss_news.has_digests(), False))
 
 
-def test_digests_titles_only_when_short_of_memory():
-    body = _digest_body([_entry(1, "Uno"), _entry(2, "Due"), _entry(3, "Tre")])
-    real = rss_news._digest_item
-    calls = [0]
+def _shelf(*digests):
+    shelf = rss_news._Shelf(rss_news._mf_config())
+    for number, title, unread in digests:
+        shelf.add((number, title, unread, ["pText of " + str(number)]), True)
+    shelf.synced = 0
+    shelf.save()
+    return shelf
 
-    def tight(view, with_text=True, topics=None):
-        calls[0] += 1
-        if with_text and calls[0] == 2:
-            raise MemoryError("memory allocation failed")
-        return real(view, with_text, topics)
+
+def test_digests_cut_short():
+    body = _digest_body([_entry(n, "News \xb7 {}".format(n)) for n in (5, 6, 7)])
 
     def run():
         config = _digest_config()
         config["digest_id"] = 12
         pu.save_json(TMP, config)
-        one = _go_json(_entry(2, "Due"))
-        req = ScriptedRequests([HttpResponse(200, body), HttpResponse(200, one)])
+        shelf = _shelf((4, "News \xb7 4", True))
+        # the connection drops in the third one: the next time goes on from 6
+        cut = HttpResponse(200, raw=CutRaw(body[: 2 * len(body) // 3 + 200], OSError(104)))
+        req = ScriptedRequests([cut, HttpResponse(200, _digest_body([_entry(7, "News \xb7 7")]))])
         rss_news._http_module = lambda: req
-        rss_news._digest_item = tight
-        try:
-            check("all listed", rss_news.digests(show=False), 3)
-        finally:
-            rss_news._digest_item = real
-        check("no text kept", [d["blocks"] for d in rss_news._DIGESTS], [None, None, None])
-        shown = []
-        saved = swap(rss_news, {"_paged_lines": shown.extend, "_screen_header": lambda *a: None, "_wait_key": lambda *a: None})
-        try:
-            rss_news._digest_read(rss_news._DIGESTS[1])
-        finally:
-            unswap(rss_news, saved)
-        check("fetched alone", req.calls[1][1], "https://feed.example/v1/entries/2")
-        check("then shown", shown[0], "Giorno calmo: meteo & altro...")
+        check("cut", rss_news._digests_sync(config, shelf), None)
+        check("what came is kept", [item[0] for item in _kept()], [6, 5, 4])
+        check("not called up to date", shelf.synced, 0)
+        shelf = rss_news._Shelf(config)
+        check("the rest", (rss_news._digests_sync(config, shelf), req.calls[1][1].endswith("after_entry_id=6")), (1, True))
+        shelf.most = 2
+        shelf.changed = True
+        shelf.save()
+        check("old ones go, their files too", (len(_kept()), sorted(os.listdir(SHELF))), (2, ["6.txt", "7.txt", "index.json"]))
+        other = dict(config)
+        other["url"] = "https://other.example"
+        check("another server's: none of them", (rss_news._Shelf(other).items, os.listdir(SHELF)), ([], ["index.json"]))
 
     _with_miniflux(run, _digest_config())
 
 
-def test_digest_topics():
-    check("a topic is a word", [rss_news._topic(t, ["news", "tech", "ai"]) for t in ("Tech \u00b7 11 dicembre", "Technica \u00b7 x", "Independent news \u00b7 x", "AI", "NEWS: x")], ["tech", None, None, "ai", "news"])
-    titles = ["News \u00b7 11 dicembre", "Independent news \u00b7 11 dicembre", "Tech \u00b7 11 dicembre", "AI \u00b7 11 dicembre", "News \u00b7 10 dicembre"]
-    body = _digest_body([_entry(20 + i, title) for i, title in enumerate(titles)])
+def test_digest_read():
+    import reader
+
+    shown = []
 
     def run():
-        config = _digest_config()
-        config["digest_id"] = 12
-        pu.save_json(TMP, config)
+        shelf = _shelf((1, "Uno", True), (2, "Due", True))
+        req = ScriptedRequests([HttpResponse(200, _go_json(_entry(1, "Uno")))])
+        rss_news._http_module = lambda: req
+        check("the key that left it", rss_news._digest_read(shelf, shelf.items[0], True), "n")
+        check("shown", shown[-1], ("Due", ["Text of 2"], (("n", "next"),)))
+        check("seen here", shelf.items[0][2], False)
+        os.remove(SHELF + "/1.txt")
+        rss_news._digest_read(shelf, shelf.items[1], False)
+        check("its file gone: fetched alone", req.calls[0][1], "https://feed.example/v1/entries/1")
+        check("then shown, no next", (shown[-1][1][0], shown[-1][2]), ("Giorno calmo: meteo & altro...", ()))
+        check("and kept again", shelf.read(1), _DIGEST_BLOCKS)
+
+    saved = swap(reader, {"show_lines": lambda title, lines, keys=(), pos=0: (shown.append((title, lines, keys)), ("n", 0))[1]})
+    try:
+        _with_miniflux(run, _digest_config())
+    finally:
+        unswap(reader, saved)
+
+
+def test_digest_topics():
+    check("a topic", [rss_news._topic(t) for t in ("Tech \u00b7 11 dicembre", "Independent news \u00b7 x", "AI")], ["Tech", "Independent news", "AI"])
+
+    def run():
         out = []
         rss_news.print = lambda *a, **k: out.append(" ".join(str(x) for x in a))
-        made = []
-        read = []
-        real = (rss_news._digest_text, rss_news._digest_item)
-        rss_news._digest_text = lambda parts: made.append(1) or real[0](parts)
-        rss_news._digest_item = lambda view, with_text=True, topics=None: read.append(1) or real[1](view, with_text, topics)
         try:
             check("none set: all", (rss_news.mf_topics(), out[-1]), ([], "Digests: all"))
-            check("set", (rss_news.mf_topics("News", " tech ", ""), out[-1]), (["News", "tech"], "Digests: News, tech"))
-            check("saved", pu.load_json(TMP).get("topics"), ["News", "tech"])
-            check("each once", (rss_news.mf_topics("News", "news", "Tech"), rss_news._mf_topics({"topics": ["News", " news ", "Tech"]})), (["News", "Tech"], ["news", "tech"]))
+            check("set, each once", (rss_news.mf_topics("News", " tech ", "", "news"), out[-1]), (["News", "tech"], "Digests: News, tech"))
             rss_news.mf_setup("https://feed.example", "k", "Briefs")
-            check("a new key keeps them", pu.load_json(TMP).get("topics"), ["News", "Tech"])
-            config = pu.load_json(TMP)
-            config["digest_id"] = 12
-            pu.save_json(TMP, config)
-            response = HttpResponse(200, body)
-            rss_news._http_module = lambda: ScriptedRequests([response])
-            check("two listed", rss_news.digests(show=False), 2)
-            check("those topics", [d["id"] for d in rss_news._DIGESTS], [20, 22])
-            check("their texts only", len(made), 2)
-            check("stopped after Tech, its third entry", (0 < response.raw.pos < len(body), len(read)), (True, 3))
-            rss_news.mf_topics("News", "Sport")
-            response = HttpResponse(200, body)
-            rss_news._http_module = lambda: ScriptedRequests([response])
-            check("one listed", rss_news.digests(show=False), 1)
-            check("the newest News only", [d["id"] for d in rss_news._DIGESTS], [20])
-            check("read to the end for Sport", response.raw.pos, len(body))
+            check("a new key keeps them", pu.load_json(TMP).get("topics"), ["News", "tech"])
+            _shelf((1, "News \u00b7 11", True), (2, "Independent news \u00b7 11", True), (3, "Tech \u00b7 11", False), (4, "News \u00b7 12", True))
+            check("those topics only", rss_news.digests(show=False), 3)
             rss_news.mf_topics("Sport")
-            scripted = ScriptedRequests([HttpResponse(200, body)])
-            rss_news._http_module = lambda: scripted
-            check("none of them", (rss_news.digests(show=False), out[-1]), (None, "No digests of: Sport"))
-            check("one read of the list, no category lookup", len(scripted.calls), 1)
-            check("all again", (rss_news.mf_topics(""), "topics" in pu.load_json(TMP)), ([], False))
+            check("none of them", (rss_news.digests(show=False), out[-1]), (None, "No digests yet."))
+            check("all again", (rss_news.mf_topics(""), "topics" in pu.load_json(TMP), rss_news.digests(show=False)), ([], False, 4))
         finally:
-            rss_news._digest_text, rss_news._digest_item = real
             del rss_news.print
 
     _with_miniflux(run, _digest_config())
 
 
 def test_digest_list_keys():
+    seen = []
+    script = [("enter", 0), ("d", 1), ("t", 1), ("t", 0), ("t", 0), ("D", 0), ("f", 0)]
+
     def run():
-        rss_news._DIGESTS = [{"id": 1, "title": "Uno", "unread": True, "blocks": ["pA"]}, {"id": 2, "title": "Due", "unread": True, "blocks": ["pB"]}]
-        keys = [("enter", 0), ("d", 1), ("down", 1), ("f", 0)]
-        seen = []
-        req = ScriptedRequests([HttpResponse(204)])
+        _shelf((1, "News \xb7 1", True), (2, "Tech \xb7 1", True), (3, "News \xb7 2", True))
+        req = ScriptedRequests([HttpResponse(204), HttpResponse(204)])
         rss_news._http_module = lambda: req
         saved = swap(
             rss_news,
             {
-                "_load_digests": lambda: True,
-                "_pick": lambda title, labels, hints, footer, pos, marks: (seen.append(hints), keys.pop(0))[1],
-                "_digest_read": lambda item: seen.append(item["id"]),
+                "_pick": lambda title, labels, hints, footer, pos, marks: (seen.append((title, hints)), script.pop(0))[1],
+                "_digest_read": lambda shelf, item, more: seen.append(item[0]),
+                "_wifi_connected": lambda: False,
             },
         )
         try:
             check("f leaves for the feeds", rss_news.digests(), "f")
         finally:
             unswap(rss_news, saved)
-        check("opened, then marked", seen[:3], [["new", "new"], 1, ["new", "new"]])
-        check("marked read", (req.calls[0][0], rss_news.json.loads(req.calls[0][2]["data"])), ("PUT", {"entry_ids": [2], "status": "read"}))
-        check("mark shown", seen[3], ["new", ""])
+        check("opened, then one marked", seen[:4], [("Digests", ["new"] * 3), 3, ("Digests", ["new"] * 3), ("Digests", ["new", "", "new"])])
+        check("by topic, then all", [title for title, hints in seen[4:]], ["News", "Tech", "Digests", "Digests"])
+        sent = [(call[0], rss_news.json.loads(call[2]["data"])["entry_ids"]) for call in req.calls]
+        check("marked on the server", sent, [("PUT", [2]), ("PUT", [3, 1])])
+        check("and kept so", [item[2] for item in _kept()], [False] * 3)
 
     _with_miniflux(run, _digest_config())
+
+
+def test_full_text():
+    check("a value alone", rss_news._json_text(bytearray(b'{"content":"a \\"b\\" \\u003cp\\u003e","x":1}'), 41, "content"), 'a "b" <p>')
+    cut = bytearray(b'{"content":"one two thr\\u003')
+    check("one cut: whole words", rss_news._json_text(cut, len(cut), "content"), "one two")
+    check("none", rss_news._json_text(bytearray(b"{}"), 2, "content"), None)
+
+    def run():
+        req = ScriptedRequests([HttpResponse(200, _go_json({"reading_time": 3, "content": "<h1>T</h1><p>Testo</p>"})), HttpResponse(500, b"{}")])
+        rss_news._http_module = lambda: req
+        check("the article", [plain(line) for line in rss_news._mf_article(7)], ["T", "Testo"])
+        check("asked, nothing changed there", req.calls[0][:2], ("GET", "https://feed.example/v1/entries/7/fetch-content"))
+        check("a site that says no", rss_news._mf_article(7), None)
+
+    _with_miniflux(run)
 
 
 def test_mf_setup_digest():
