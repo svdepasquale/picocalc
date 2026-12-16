@@ -316,6 +316,40 @@ def test_clock_live():
     check("hint printed once", text.count("any key"), 1)
 
 
+def test_countdown_left_running():
+    import clock_ntp as c
+
+    class Music:
+        stopped = 0
+
+        def background_stop(self):
+            Music.stopped += 1
+
+    now = [1000]
+    rang = []
+    added = []
+    changed = {"_ticks_ms": lambda: now[0], "_beep": lambda: rang.append(now[0]), "_add_service": added.append}
+    changed.update({"_speakers_busy": lambda: True, "_screen_on": lambda: None, "_activity": lambda: None, "_LEFT_ON": [61000, 60, None]})
+    saved = swap(c, changed)
+    real = sys.modules.get("music")
+    sys.modules["music"] = Music()
+    try:
+        check("what is left", (c.countdown_left(), c.countdown_line()), (60, "timer: 1 min left"))
+        check("not yet", (c._ring(now[0], True), rang), (True, []))
+        now[0] = 61000
+        check("it rings once, the music stops", (c._ring(now[0], True), rang, Music.stopped), (False, [61000], 1))
+        check("and is said for a while", c.countdown_line(), "timer: 1:00 are over")
+        now[0] += c.RANG_MS
+        check("not for ever", c.countdown_line(), "")
+        check("stopped: the service goes", c._ring(now[0], True), False)
+    finally:
+        unswap(c, saved)
+        if real is None:
+            del sys.modules["music"]
+        else:
+            sys.modules["music"] = real
+
+
 def test_clock_zone_saves():
     import clock_ntp
 

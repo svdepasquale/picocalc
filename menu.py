@@ -233,11 +233,14 @@ def _clock():
             c.sync()
             _wait_key()
         elif key == "c":
+            if c.countdown_left() is not None:  # one left running
+                if c.countdown_again() is not None:
+                    _wait_key()
+                continue
             _screen_header("Countdown")
             print("")
             secs = _read_line(" Seconds (or m:ss), then Enter: ")
-            if secs:
-                c.countdown(c.seconds(secs))
+            if secs and c.countdown(c.seconds(secs)) is not None:
                 _wait_key()
         elif key == "z":
             _set_zone(c)
@@ -474,8 +477,12 @@ def _machine_line():
 
 
 def _news_line():
-    # The second line under the date: the music playing, the last weather
-    # read in this session, else the machine.
+    # The second line under the date: a countdown left running, the music
+    # playing, the last weather read in this session, else the machine.
+    clock = sys.modules.get("clock_ntp")
+    line = clock.countdown_line() if clock is not None else ""
+    if line:
+        return line
     name = _music_playing()
     if name:
         return "\u25ba " + _clean(name)

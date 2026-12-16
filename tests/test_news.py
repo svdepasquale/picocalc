@@ -409,6 +409,42 @@ def test_fetch_feed_low_memory():
 import notes
 
 
+def test_note_in_the_editor():
+    import files
+    import notes
+
+    seen = []
+
+    def editor(path):
+        with open(path) as f:
+            seen.append(f.read())
+        if text[0] is not None:
+            with open(path, "w") as f:
+                f.write(text[0])
+
+    text = ["new words\r\nand more\n"]
+    note = [{"t": "old words", "b": "old words\nhere", "ts": "", "done": False}]
+    changed = {"_NOTES": note, "_EDIT_FILE": HERE + "/_tmp_note.txt", "_save_notes": lambda n: True}
+    saved = swap(notes, changed)
+    real = files.edit
+    files.edit = editor
+    try:
+        check("changed", (notes._edit_screen(0), seen), (True, ["old words\nhere"]))
+        check("text, and the title that was its first words", (note[0]["b"], note[0]["t"]), ("new words\nand more", "new words"))
+        check("the file is gone", "_tmp_note.txt" in os.listdir(HERE), False)
+        note[0]["t"] = "A title"
+        text[0] = "other"
+        notes._edit_screen(0)
+        check("a title of its own stays", (note[0]["t"], note[0]["b"]), ("A title", "other"))
+        text[0] = None
+        check("left as it was", (notes._edit_screen(0), note[0]["b"]), (True, "other"))
+        text[0] = ""
+        check("never empty", (notes._edit_screen(0), note[0]["b"]), (False, "other"))
+    finally:
+        files.edit = real
+        unswap(notes, saved)
+
+
 def test_note_stamp_needs_clock():
     saved = notes._clock_synced
     notes._clock_synced = lambda: False

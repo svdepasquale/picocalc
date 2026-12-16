@@ -1,3 +1,4 @@
+import sys
 import time
 
 from pico_utils import load_json, save_json, ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
@@ -8,16 +9,20 @@ from pico_utils import poll_key as _poll_key, sleep_ms as _sleep_ms, title_bar a
 from pico_utils import ticks_add as _ticks_add, screen_header as _screen_header
 from pico_utils import paint as _paint, bar as _bar, block_rows as _block_rows, DISPLAY_WIDTH
 from pico_utils import drawn as _drawn, read_key as _read_key, footer as _footer
+from pico_utils import activity as _activity, add_service as _add_service, screen_on as _screen_on
+from pico_utils import speakers_busy as _speakers_busy
 from pico_utils import BCYAN, BYELLOW, GREY, GREEN, WHITE, BWHITE, BGREEN, BLACK, BLUE
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 NTP_HOST = "pool.ntp.org"
 NTP_TIMEOUT = 5
 MAX_NTP_RETRIES = 2
 
 _timer_start = None
 _timer_last = None  # ms the stopwatch showed when it was stopped
+_LEFT_ON = [None, 0, None]  # the countdown left running: ticks of its end, its seconds; ticks it rang at
+RANG_MS = 600000  # for how long countdown_line() says that it is over
 
 
 def _load_config():
@@ -267,12 +272,57 @@ def countdown(secs):
     return True
 
 
-def _countdown_drawn(gfx, total):
-    # The countdown on its own screen: big digits over a bar that fills
+def _ring(now, waiting):
+    # The service behind a countdown left running: it ends in any app that
+    # waits for a key. The music makes way for it, as on a phone.
+    if _LEFT_ON[0] is None:
+        return False
+    if _ticks_diff(_LEFT_ON[0], now) > 0:
+        return True
+    _LEFT_ON[0] = None
+    _LEFT_ON[2] = now
+    if _speakers_busy():
+        sys.modules["music"].background_stop()
+    _activity()
+    _screen_on()
+    _beep()
+    return False
+
+
+def countdown_left():
+    """Seconds to the end of the countdown left running, None without one."""
+    if _LEFT_ON[0] is None:
+        return None
+    return max(0, _ticks_diff(_LEFT_ON[0], _ticks_ms()) + 999) // 1000
+
+
+def countdown_line():
+    """The countdown left running in a few words, for the launcher."""
+    left = countdown_left()
+    if left is not None:
+        return "timer: {} min left".format((left + 59) // 60)
+    if _LEFT_ON[2] is not None and 0 <= _ticks_diff(_ticks_ms(), _LEFT_ON[2]) < RANG_MS:
+        return "timer: {} are over".format(_fmt_secs(_LEFT_ON[1]))
+    return ""
+
+
+def countdown_again():
+    """Back to the countdown left running, on its screen."""
+    if _LEFT_ON[0] is None:
+        return None
+    deadline, total, _ = _LEFT_ON
+    _LEFT_ON[0] = None
+    return _countdown_drawn(_drawn(), total, deadline) if _drawn() is not None else None
+
+
+def _countdown_drawn(gfx, total, deadline=None):
+    # The countdown on its own screen: big digits over a bar that fills.
+    # None when b leaves it running behind the other apps.
     _screen_header("Countdown")
-    _footer((("q", "stop"),))
+    _footer((("b", "keep it running, go back"), ("q", "stop")))
     gfx.center("of " + _fmt_secs(total), 190, GREY)
-    deadline = _ticks_add(_ticks_ms(), total * 1000)
+    if deadline is None:
+        deadline = _ticks_add(_ticks_ms(), total * 1000)
     shown = None
     while True:
         left_ms = max(0, _ticks_diff(deadline, _ticks_ms()))
@@ -287,8 +337,13 @@ def _countdown_drawn(gfx, total):
             gfx.meter(30, 164, 260, (total - left) / total, BCYAN, 10)
         if left_ms <= 0:
             break
-        if _read_key(100) in ("q", "Q", "esc"):
+        key = _read_key(100)
+        if key in ("q", "Q", "esc"):
             return False
+        if key == "b":
+            _LEFT_ON[:] = [deadline, total, None]
+            _add_service(_ring)
+            return None
     gfx.fill_rect(0, 80, gfx.WIDTH, 64, BLACK)
     gfx.title("TIME!", (gfx.WIDTH - 120) // 2, 88, BYELLOW, 3)
     _beep()

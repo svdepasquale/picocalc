@@ -238,6 +238,26 @@ def test_app_discover_and_run():
         rm_tree(folder)
 
 
+def test_app_new():
+    import apps
+
+    folder = HERE + "/_tmp_apps"
+    rm_tree(folder)
+    saved = swap(apps, {"APP_DIRS": (HERE + "/_tmp_none/apps", folder)})
+    try:
+        check("file names", [apps.file_name(n) for n in ("My App 2", "../x", "\u00e0", "")], ["my_app_2.py", "___x.py", None, None])
+        path = apps.new('My "App" {0}')
+        check("made, with its folder", path, folder + "/my_app_0.py")
+        check("the list knows it", [app[0] for app in apps.discover((folder,))], ["My App 0"])
+        with open(path) as f:
+            compile(f.read(), path, "exec")
+        check("never over another", apps.new("my app 0"), None)
+        check("a name with nothing in it", apps.new("!!"), None)
+    finally:
+        unswap(apps, saved)
+        rm_tree(folder)
+
+
 def test_app_error_printed_clean():
     # an app's traceback names its file and carries its message: both are
     # text from the SD card, so no escape reaches the screen

@@ -171,7 +171,7 @@ def _draw_dial(gfx, mhz, fast, whole):
     gfx.fill_rect(104, 106, 112, 88, BLUE)
     gfx.digits(str(mhz), 112, 104, BWHITE, True, BLUE)
     gfx.center("MHz", 168, GREY)
-    words = "as made" if mhz == low else "{}% faster than as made".format((mhz - low) * 100 // low)
+    words = "the standard speed" if mhz == low else "{}% over the standard {}".format((mhz - low) * 100 // low, low)
     gfx.fill_rect(40, 226, 240, 60, BLUE)
     gfx.center(words, 228, WHITE)
     gfx.text("Screen refreshed twice as fast", 48, 256, WHITE if fast else GREY)

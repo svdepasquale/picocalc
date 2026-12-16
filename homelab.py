@@ -39,7 +39,7 @@ COUNTS = (
         'count(kube_pod_status_ready{condition="false"} * on(namespace,pod) group_left()'
         ' (kube_pod_status_phase{phase="Running"} == 1) == 1) or vector(0)',
     ),
-    ("apps ill", 'count(argocd_app_info{health_status!="Healthy"}) or vector(0)'),
+    ("unhealthy", 'count(argocd_app_info{health_status!="Healthy"}) or vector(0)'),
 )
 _GITHUB_QUERY = (
     'query{search(query:"is:pr is:open user:@me archived:false",type:ISSUE,first:20){issueCount nodes{'
@@ -298,6 +298,12 @@ class _Screen:
             self.part("box", i)
         self.part("values")
         self.part("github")
+        if not (self.config.get("metrics") or self.config.get("github")):
+            words = "Metrics and GitHub: see the README"
+            if self.gfx is None:
+                print(words)
+            else:
+                self.gfx.center(words, 180, GREY)
 
     def part(self, name, i=0):
         gfx = self.gfx

@@ -1,5 +1,6 @@
 """Apps from the SD card: every .py in /sd/apps (or /apps on flash) runs from
-a list, as if it were main.py. A header in the first lines names it:
+a list, as if it were main.py, and can be written and changed right here. A
+header in the first lines names it:
     # picocalc-app: Name | what it does
 LofiFren's three-field form (Name | Category | what it does) works too."""
 
@@ -11,14 +12,22 @@ from pico_utils import clear_screen as _clear_screen, ensure_screen as _ensure_s
 from pico_utils import paint as _paint, pick as _pick, screen_header as _screen_header
 from pico_utils import clean as _clean, sort_by as _sort_by, wait_key as _wait_key
 from pico_utils import background_work as _background_work, holds_work as _holds_work
+from pico_utils import read_line as _read_line
 from pico_utils import _CONSOLE, GREY
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 APP_DIRS = ("/sd/apps", "/apps")
 HEADER = "# picocalc-app:"
 HEADER_LINES = 5  # the header is looked for in the first lines only
 _QUIT = ("q", "Q", "esc", "eof", "left", "backspace")
+_KEYS = (("Enter", "run"), ("e", "edit"), ("n", "new"), ("q", "back"))
+_TEMPLATE = """# picocalc-app: {0} | what it does
+import pico_utils as pu
+
+pu.screen_header("{0}")
+print("Hello!")
+"""
 
 
 # ── discovery ───────────────────────────────────
@@ -158,8 +167,64 @@ def run_app(path, name=None):
     return ended == "end of"
 
 
+def file_name(name):
+    """The file for an app called `name`: letters, digits and _ only."""
+    out = "".join([c if c.isalpha() or c.isdigit() else "_" for c in name.strip().lower() if ord(c) < 128])
+    return out[:24] + ".py" if out.replace("_", "") else None
+
+
+def new(name):
+    """Start an app from a few lines in the first folder there is: its path,
+    None (and why) when it can't."""
+    name = _clean(name).replace('"', "").replace("\\", "").replace("|", "").replace("{", "").replace("}", "").strip()
+    fname = file_name(name)
+    if fname is None:
+        print("It needs a letter or a digit.")
+        return None
+    for folder in APP_DIRS:
+        try:
+            if fname in os.listdir(folder):
+                print("There is already a", fname)
+                return None
+        except OSError:
+            try:
+                os.mkdir(folder)
+            except OSError:
+                continue  # no card
+        path = folder + "/" + fname
+        try:
+            with open(path, "w") as f:
+                f.write(_TEMPLATE.format(name))
+        except OSError:
+            continue
+        return path
+    print("No place to write it.")
+    return None
+
+
+def _new_screen():
+    _screen_header("New app")
+    print("")
+    name = _read_line("Its name, then Enter: ", max_len=24)
+    if not name:
+        return
+    print("")
+    path = new(name)
+    if path is None:
+        _wait_key()
+    else:
+        _edit(path)
+
+
+def _edit(path):
+    import files
+
+    files.edit(path)
+
+
 def launcher():
-    """List the apps; Enter (or the row's number) runs one, q goes back."""
+    """List the apps; Enter (or the row's number) runs one, e edits it, n
+    starts a new one, q goes back."""
     pos = 0
     while True:
         found = discover()
@@ -170,16 +235,23 @@ def launcher():
             print("Optional first line:")
             print("  # picocalc-app: Name | what it does")
             print("")
-            _wait_key()
-            return None
+            print("Or press n to write one here.")
+            if _wait_key(keys=(("n", "new"), ("any key", "back"))) != "n":
+                return None
+            _new_screen()
+            continue
         labels = []
         hints = []
         for name, category, about, path in found:
             labels.append(name + ("  " + about if about else ""))
             hints.append(category or ("SD" if path.startswith("/sd/") else "flash"))
-        key, pos = _pick("Apps", labels, hints, pos=min(pos, len(found) - 1))
+        key, pos = _pick("Apps", labels, hints, _KEYS, min(pos, len(found) - 1))
         if key in ("enter", "right"):
             run_app(found[pos][3], found[pos][0])
+        elif key == "e":
+            _edit(found[pos][3])
+        elif key == "n":
+            _new_screen()
         elif key in _QUIT:
             _clear_screen()
             return None
@@ -207,6 +279,7 @@ def help():
     print("-- Apps (.py in /sd/apps or /apps) --")
     print("launcher()  l()   Pick one and run it")
     print("run_app(path) r() Run one file as __main__")
+    print("new(name)         Start one, returns its path")
     print("ls()              List what was found")
     print("Header: # picocalc-app: Name | about")
 

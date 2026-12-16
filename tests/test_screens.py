@@ -212,6 +212,11 @@ def test_clock():
         check("the full bar is cleared", (54, 118, 212, 6, pu.BLACK) in fills, True)
         for secs in (5, 3599, 99 * 3600 + 59):
             screen("countdown {}".format(secs), lambda: check("q stops it", c.countdown(secs), False), c, (None, "q"))
+        screen("countdown left running", lambda: check("b leaves it", c.countdown(90), None), c, (None, "b"))
+        check("it goes on", 80 < (c.countdown_left() or 0) <= 90, True)
+        screen("and back to it", lambda: check("q stops it there", c.countdown_again(), False), c, ("q",))
+        check("stopped", c.countdown_left(), None)
+        pu.remove_service(c._ring)
     finally:
         unswap(c, saved)
     if pu.drawn() is None:

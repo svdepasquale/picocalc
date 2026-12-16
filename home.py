@@ -374,10 +374,19 @@ class _Screen:
         gfx = self.gfx
         gfx.fill_rect(0, _GRID_Y - 4, gfx.WIDTH, _ROWS * _ROOM_H + 6, BLACK)
         if not self.rooms:
-            words = {"": "No Hue lights: r looks for a bridge", "unpaired": "The bridge forgot us: r pairs again"}
-            if self.trouble == "" and self.config.get("hue"):
-                return gfx.center("The bridge has no room", _GRID_Y + 60, GREY)
-            return gfx.center(words.get(self.trouble, "The Hue bridge does not answer"), _GRID_Y + 60, GREY)
+            import icons
+
+            if self.trouble == "unpaired":
+                said = ("The bridge forgot this PicoCalc", "Press r to pair them again")
+            elif self.trouble:
+                said = ("The Hue bridge does not answer", "Press r to look for it again")
+            elif self.config.get("hue"):
+                said = ("No room on the bridge yet", "Make them in the Hue app")
+            else:
+                said = ("No Hue lights yet", "Press r, then the bridge's round button")
+            gfx.icon(icons.LIGHT, 136, _GRID_Y + 24, GREY, 2)
+            gfx.center(said[0], _GRID_Y + 86, WHITE)
+            return gfx.center(said[1], _GRID_Y + 102, GREY)
         row = (self.place - 1) // _COLS if self.place else 0
         self.top = max(0, min(self.top, row), row - _ROWS + 1)
         for i in range(self.top * _COLS, min(len(self.rooms), (self.top + _ROWS) * _COLS)):

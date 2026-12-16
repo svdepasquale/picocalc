@@ -14,7 +14,8 @@ from pico_utils import BCYAN, BGREEN, BLUE, BRED, BWHITE, BYELLOW, GREY
 
 MODULE_VERSION = "2026-12-16.1"
 PORT = 49000
-REFRESH_MS = 3000
+REFRESH_MS = 3000  # how often the router's own figures move
+HISTORY = 71  # readings in the graph, three and a half minutes
 _LINK = "urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1"
 _IP = "urn:schemas-upnp-org:service:WANIPConnection:1"
 _QUIT = ("q", "Q", "esc", "eof", "left")
@@ -94,7 +95,8 @@ def _draw(gfx, name, state):
     gfx.icon(icons.WIFI if up else icons.STORM, 18, 50, BGREEN if up else BRED)
     gfx.title(name or "Router", 56, 40)
     gfx.text("Internet up for " + since(seconds) if up else "No internet", 56, 60, BGREEN if up else BRED)
-    gfx.text("line {}".format(kind), 56, 74, GREY)
+    gfx.text(kind + " line", 56, 74, GREY)
+    gfx.card(6, _GRAPH_Y, 308, _GRAPH_H)
     for i, (label, most) in enumerate((("Download", down_max), ("Upload", up_max))):
         y = 98 + i * 62
         gfx.card(6, y, 308, 56)
@@ -103,10 +105,30 @@ def _draw(gfx, name, state):
             gfx.right("of " + speed(most), 302, y + 8, GREY)
 
 
+_GRAPH_Y = 222
+_GRAPH_H = 74
+
+
+def _draw_graph(gfx, past):
+    # The readings so far, the newest on the right: download as columns,
+    # upload as a mark over them, on one scale.
+    y, h = _GRAPH_Y + 18, _GRAPH_H - 24
+    gfx.fill_rect(18, _GRAPH_Y + 4, 284, _GRAPH_H - 8, BLUE)
+    top = max(max(pair) for pair in past) or 1
+    gfx.text("last minutes", 18, _GRAPH_Y + 4, GREY)
+    gfx.right("top " + speed(top), 302, _GRAPH_Y + 4, GREY)
+    x = 302 - 4 * len(past)
+    for down, up in past:
+        high = down * h // top
+        gfx.fill_rect(x, y + h - high, 3, high, BCYAN)
+        gfx.fill_rect(x, y + h - 2 - up * (h - 2) // top, 3, 2, BYELLOW)
+        x += 4
+
+
 def _draw_traffic(gfx, state, now):
     for i, (bits, most, color) in enumerate(((now[0], state[3], BCYAN), (now[1], state[4], BYELLOW))):
         y = 98 + i * 62
-        gfx.fill_rect(18, y + 20, 284, 16, BLUE)
+        gfx.fill_rect(18, y + 20, 284, 30, BLUE)
         gfx.title(speed(bits), 18, y + 20, BWHITE)
         gfx.meter(18, y + 42, 284, min(1, bits / most) if most else 0, color, 6)
 
@@ -136,10 +158,14 @@ def show():
         print("Now: {} down, {} up".format(speed(now[0]), speed(now[1])))
         return state
     _screen_header("Router")
-    _footer((("live", "every 3 s"), ("q", "back")))
+    _footer((("q", "back"),))
     _draw(gfx, name, state)
+    past = []
     while True:
+        past.append(now)
+        del past[:-HISTORY]
         _draw_traffic(gfx, state, now)
+        _draw_graph(gfx, past)
         try:
             if _read_key(REFRESH_MS) in _QUIT:
                 return state
