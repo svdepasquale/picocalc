@@ -574,11 +574,10 @@ class _Screen:
 
     def search(self):
         """r: look for whatever is missing, has moved or wants pairing; with
-        everything there, for another speaker."""
+        the speaker chosen and no trouble, for another one too."""
         config = self.config
         hue = config.get("hue")
-        well = config.get("sonos") and hue and type(self.sonos) is tuple and not self.trouble
-        if type(self.sonos) is not tuple or (well and not self.place):
+        if type(self.sonos) is not tuple or not (self.place or self.trouble):
             if not choose_sonos(config):
                 _notice("No Sonos answers on this network", "", 4000)
         if not hue or self.trouble == "no answer":

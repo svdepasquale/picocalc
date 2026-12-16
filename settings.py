@@ -122,19 +122,21 @@ def _change(name, state, direction, wrap):
     elif name in ("autoconnect", "wifi_sleep"):
         _set_setting(name, not current[name])
     elif name == "mhz":
-        _set_speed(step(speed.MHZ, current[name], direction, wrap), current["fast_screen"])
+        if current["fast_screen"]:
+            speed_screen()  # it asks about the picture once, when left
+        else:
+            _set_speed(step(speed.MHZ, current[name], direction, wrap), False)
     return light, keys
 
 
-def _set_speed(mhz, fast):
-    # True when a question was drawn over the screen. A faster panel than
-    # the one last seen is kept only once someone says that it is clean, and
-    # saved only then: the next start would have it too.
-    current = _settings()
+def _set_speed(mhz, fast, seen=0):
+    # True when a question was drawn over the screen. A panel faster than at
+    # `seen` MHz, where someone said that it is clean, is kept only once they
+    # say it again, and saved only then: the next start would have it too.
     if not speed.apply(mhz, fast):
         _notice("Stop the music first", "Its pace goes by the processor")
         return True
-    asked = fast and (not current["fast_screen"] or mhz > current["mhz"])
+    asked = fast and mhz > seen
     if asked and not _confirm("Is the picture clean?", "y keeps it", PICTURE_MS):
         fast = False
         speed.apply(mhz, False)
@@ -181,27 +183,35 @@ def speed_screen():
     """The processor's speed on a dial, and the screen's refresh."""
     gfx = _drawn()
     whole = True
+    # The fast screen rests while the dial turns: one question at the end,
+    # not one at each speed.
+    fast = _settings()["fast_screen"]
+    seen = _settings()["mhz"] if fast else 0
     while True:
-        current = _settings()
-        mhz = current["mhz"]
+        mhz = _settings()["mhz"]
         if whole:
             _screen_header("Speed")
             _footer((("\u2190\u2192", "turn"), ("s", "standard"), ("f", "fast screen"), ("q", "back")))
         if gfx is None:
-            print("{} MHz, fast screen {}".format(mhz, "on" if current["fast_screen"] else "off"))
+            print("{} MHz, fast screen {}".format(mhz, "on" if fast else "off"))
         else:
-            _draw_dial(gfx, mhz, current["fast_screen"], whole)
+            _draw_dial(gfx, mhz, fast, whole)
         whole = False
         key = _read_key()
         if key in _QUIT or key == "enter":
+            if fast and not _settings()["fast_screen"]:
+                _set_speed(mhz, True, seen)
             return
         if key in ("left", "right", "up", "down", "-", "+", "="):
             new = step(speed.MHZ, mhz, 1 if key in ("right", "up", "+", "=") else -1, False)
-            whole = new != mhz and _set_speed(new, current["fast_screen"])
+            whole = new != mhz and _set_speed(new, False)
         elif key == "s":
             whole = _set_speed(speed.DEFAULT, False)
+            fast = False
         elif key == "f":
-            whole = _set_speed(mhz, not current["fast_screen"])
+            whole = _set_speed(mhz, not fast)
+            fast = _settings()["fast_screen"]
+            seen = mhz if fast else 0
 
 
 def _wifi():

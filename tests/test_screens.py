@@ -454,8 +454,10 @@ def test_speed_dial():
         check("the faster picture is asked about, and goes back", (asked, store["fast_screen"]), (want, False))
         del asked[:]
         store.update({"fast_screen": True, "mhz": 150})
-        screen("faster with the fast screen on", st.speed_screen, st, ("right", "left", "q"))
-        check("asked again at a higher speed", (asked, store["fast_screen"], store["mhz"]), ([("Is the picture clean?", True)], False, 150))
+        screen("turned with the fast screen on", st.speed_screen, st, ("right", "right", "left", "left", "q"))
+        check("back where it was seen clean: no question", (asked, store["fast_screen"], store["mhz"]), ([], True, 150))
+        screen("faster with the fast screen on", st.speed_screen, st, ("right", "right", "q"))
+        check("one question, at the end", (asked, store["fast_screen"], store["mhz"]), ([("Is the picture clean?", False)], False, 170))
         screen("standard", st.speed_screen, st, ("s", "q"))
         check("back as made", store["mhz"], 150)
         st.speed.apply = lambda mhz, fast: False

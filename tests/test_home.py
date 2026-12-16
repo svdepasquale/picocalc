@@ -275,6 +275,9 @@ def test_search():
         state["speakers"] = ["10.0.0.4", "10.0.0.2", "10.0.0.5"]
         got = search({"hue": hue, "sonos": sonos}, "", 0)
         check("another speaker picked, no follower", got["sonos"], {"host": "10.0.0.5", "name": "R5"})
+        state["bridge"] = None
+        got = search({"sonos": sonos}, "", 0)
+        check("without a bridge too", (got["sonos"]["host"], got.get("hue")), ("10.0.0.5", None))
         state["speakers"] = []
         got = search({"hue": hue, "sonos": sonos}, "", 0)
         check("none answers: the old one stays", got["sonos"], sonos)
@@ -416,6 +419,36 @@ def test_router():
         check("now, in bits", router.traffic("10.0.0.1"), (2000000, 1000))
     finally:
         pico_net.soap = real
+    import gfx
+
+    # the router stops answering, then is back; what is drawn each time
+    drawn = []
+    answers = [(True, 60, "DSL", 8000, 1000), None, (True, 5, "DSL", 8000, 1000)]
+
+    def line(host):
+        answer = answers.pop(0)
+        if answer is None:
+            raise OSError(110)
+        return answer
+
+    traffics = [(1, 1), None, (2, 2)]
+
+    def traffic(host):
+        if traffics.pop(0) is None:
+            raise OSError(110)
+        return (5, 5)
+
+    keys = [None, None, "q"]
+    changed = {"_check_wifi": lambda: True, "gateway": lambda: "h", "line": line, "traffic": traffic, "model": lambda h: "Box"}
+    changed.update({"_read_key": lambda *a: keys.pop(0), "_drawn": lambda: gfx, "_draw": lambda *a: None, "_draw_traffic": lambda *a: None})
+    changed.update({"_draw_graph": lambda *a: None, "_draw_state": lambda g, name, state: drawn.append(state)})
+    saved = swap(router, changed)
+    try:
+        answers.pop(1)  # asked again only once the traffic answers
+        router.show()
+    finally:
+        unswap(router, saved)
+    check("no answer, then back", drawn, [None, (True, 5, "DSL", 8000, 1000)])
     check("rates", [router.speed(n) for n in (850000, 20700000, 250000000)], ["850 kbit", "20.7 Mbit", "250 Mbit"])
     check("how long", (router.since(93784), router.since(3700)), ("1d 2h", "1h 1m"))
 
