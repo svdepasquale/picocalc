@@ -14,7 +14,7 @@ from pico_utils import ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
 from pico_utils import BLUE, GREY
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 PIECE = 2048  # bytes wrapped at once: a page of 22 rows is 1,144 characters
 BLOCK = 3 * PIECE  # bytes read from the file at once
 PARAGRAPH = 4 * PIECE  # how far back the start of a paragraph is looked for
@@ -104,12 +104,13 @@ def _cut(text, start, width, words):
     return end
 
 
-def split(data, width=DISPLAY_WIDTH, words=True):
-    """The screen lines of some UTF-8 bytes: [(line, bytes up to its end)]."""
+def split(data, width=DISPLAY_WIDTH, words=True, most=10000):
+    """The screen lines of some UTF-8 bytes, about `most` at most: [(line,
+    bytes up to its end)]."""
     out = []
     size = len(data)
     i = 0
-    while i < size:
+    while i < size and len(out) < most:
         j = data.find(b"\n", i)
         stop = size if j < 0 else j
         raw = data[i:stop]
@@ -126,6 +127,8 @@ def split(data, width=DISPLAY_WIDTH, words=True):
             part = text[start:end]
             at += len(part) if single else len(part.encode())
             out.append((part.rstrip(" ") if words else part, at))
+            if len(out) > most:
+                return out
             start = end
         i = stop + 1
     return out
@@ -169,8 +172,8 @@ class File:
             more = pos + len(data) < self.end
             if more:
                 data = data[: _whole(data) or len(data)]
-            got = split(data, DISPLAY_WIDTH, self.words)
-            if more and len(got) > 1 and data[-1] != 10:
+            got = split(data, DISPLAY_WIDTH, self.words, rows - len(lines) + 1)
+            if more and len(got) > 1 and got[-1][1] == len(data) and data[-1] != 10:
                 got.pop()  # the last line goes on in the next piece
             for line, used in got:
                 lines.append(_clean(line.replace("\t", "    ")))
@@ -346,8 +349,10 @@ def show(title, source, keys=(), pos=0):
     rows = page.rows
     pos = max(0, min(pos, source.end))
     said = None  # shown once where the percent is
+    lines = after = None
     while True:
-        lines, after = source.page(pos, rows)
+        if lines is None:
+            lines, after = source.page(pos, rows)
         if len(lines) < rows and pos > 0:
             # past the last full page: it, instead
             last = source.back(source.end, rows)
@@ -393,6 +398,15 @@ def show(title, source, keys=(), pos=0):
                     break
             if new is not None and new != pos:
                 break
+        if len(lines) == rows and new == after[0] and end < source.end:
+            # a line down or up: the rest of the page is known
+            line, at = source.page(end, 1)
+            lines, after = lines[1:] + line, after[1:] + at
+        elif len(lines) == rows and key in ("up", "k"):
+            line, at = source.page(new, 1)
+            lines, after = line + lines[:-1], at + after[:-1]
+        else:
+            lines = None
         pos = new
 
 

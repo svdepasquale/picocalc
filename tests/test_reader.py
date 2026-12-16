@@ -123,6 +123,28 @@ def test_keys():
     check("shorter than a page", _show(reader.Lines(["a"]), b" \x1b[Bq"), ("q", 0))
 
 
+def test_a_line_at_a_time():
+    # the page moved by one line is the page read there
+    _book()
+    source = reader.File(BOOK)
+    pages = []
+
+    class Page(reader._Page):
+        def show(self, source, pos, lines, note):
+            pages.append((pos, lines))
+
+    saved = swap(reader, {"_Page": Page})
+    try:
+        for data in (b"\x1b[B" * 70 + b"\x1b[A" * 70 + b"q", b"\x1b[F" + b"\x1b[A" * 30 + b"\x1b[B" * 40 + b"q"):
+            _show(source, data)
+        bad = [pos for pos, lines in pages if lines != source.page(pos, reader.PAGE_LINES)[0]]
+        check("the same lines", (len(pages) > 150, bad), (True, []))
+    finally:
+        unswap(reader, saved)
+        source.close()
+        rm_tmp(BOOK)
+
+
 def test_find_key():
     _book()
     source = reader.File(BOOK)
