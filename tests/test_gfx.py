@@ -559,7 +559,8 @@ def test_pager_gives_the_keys_back():
             del fake.calls[:]
             pu.read_key = lambda timeout_ms=None: "enter"
             pu.paged_lines(["line"] * 3, 2)
-            check("a cleared screen has no keys to give back", [c[1] for c in fake.calls if c[0] == "text"][-1], b"stop")
+            drawn = [c[1] for c in fake.calls if c[0] == "text"]
+            check("a cleared screen has no keys to give back", (b"stop" in drawn, b"back" in drawn), (True, False))
         finally:
             pu.read_key = real
 
