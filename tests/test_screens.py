@@ -82,11 +82,66 @@ def screen(name, body, module=None, pressed=()):
     return texts
 
 
+def to_console(*args, end="\n"):
+    # print() as on the PicoCalc, where the console draws it
+    gfx.CON.write((" ".join([str(x) for x in args]) + end).encode())
+
+
 def words(texts):
     return [t[0] for t in texts]
 
 
 # ── one by one ──────────────────────────────────
+
+
+def test_reader():
+    import reader
+
+    source = reader.Lines(["\x1b[38;5;14m" + "w" * 52 + "\x1b[0m"] * 60)
+    keys = (("n", "next"),)
+    reader.print = to_console
+    texts = screen("reader", lambda: reader.show(LONG, source, keys), reader, ("down", "down", "up", " ", "end", "home"))
+    check("the last row is above the keys", max([y for codes, x, y in texts if codes[:2] == b"ww"]) < 300, True)
+    path = HERE + "/_tmp_screen.txt"
+    write_file(path, "Some words that wrap at the edge of the screen. " * 200)
+    source = reader.File(path)
+    try:
+        texts = screen("a book", lambda: reader.show("Book", source), reader, (" ", "down", "up", "5"))
+        check("how far in the header", words(texts)[-1][-1:], b"%")
+    finally:
+        del reader.print
+        source.close()
+        rm_tmp(path)
+
+
+def test_chat():
+    import ai_chat
+
+    ai_chat._response_append("word " * 90, "answer " * 190, "m", 5, ["https://" + "a" * 90])
+    saved = swap(ai_chat, {"_load_config": lambda: {"web": True}})
+    try:
+        screen("AI chat", ai_chat.chat, None, ("a", "b", "backspace", "esc"))
+        ai_chat._LAST_RESPONSES[:] = []
+        texts = screen("AI chat, empty", ai_chat.chat, None, ("esc",))
+        check("what it searches with", b"opus-5-5 + web" in words(texts), True)
+    finally:
+        unswap(ai_chat, saved)
+        ai_chat._LAST_RESPONSES[:] = []
+
+
+def test_files_and_digests():
+    import files
+    import rss_news
+
+    items = [(LONG, True, 0), ("a" * 60 + ".txt", False, 10**9), (files._SYSTEM, None, 99)]
+    saved = swap(files, {"_items": lambda folder, system: items})
+    try:
+        screen("Files", lambda: files.browse("/"), None, ("down", "down", "esc"))
+    finally:
+        unswap(files, saved)
+    digests = [[n, "Independent news \xb7 {} dicembre {}".format(n, LONG), n % 2 == 0] for n in range(40)]
+    shelf = rss_news._digest_marks
+    screen("Digests", lambda: pu.pick("Digests", [d[1] for d in digests], ["new"] * 40, rss_news._DIGEST_KEYS, 0, shelf(digests)), None, ("down",))
 
 
 def test_weather():

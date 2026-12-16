@@ -18,7 +18,7 @@ HTTP_TIMEOUT = 15
 USER_AGENT = "PicoCalc"
 CLOCK_CONFIG_FILE = "clock_config.json"
 MIN_SYNCED_YEAR = 2024
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 
 _QUIT_KEYS = ("q", "Q", "esc", "eof")
 _ESC_WAIT_MS = 30
@@ -932,14 +932,18 @@ def confirm(question, detail=""):
     return key in ("y", "Y")
 
 
-def read_line(prompt="", mask=None, max_len=120):
+def read_line(prompt="", mask=None, max_len=120, text="", stops=()):
     # Line entry with Backspace; Enter returns the text, Esc returns None.
-    # mask (e.g. "*") is echoed instead of the characters.
-    print(prompt, end="")
-    chars = []
+    # mask (e.g. "*") is echoed instead of the characters. text: what is
+    # there to start with; a key of stops returns (key, the text so far).
+    chars = list(text)
+    print(prompt + (mask * len(chars) if mask else text), end="")
     while True:
         _show_cursor()
         key = read_key()
+        if key in stops:
+            print()
+            return key, "".join(chars)
         if key == "enter":
             print()
             return "".join(chars)
@@ -1192,8 +1196,8 @@ def browse_items(
         elif key in ("d", "up", "enter"):
             if render_detail is not None:
                 clear_screen()
-                render_detail(item, pos, total)
-                wait_key()
+                if render_detail(item, pos, total) is None:  # True: it waited
+                    wait_key()
         elif key and len(key) == 1 and key.isdigit():
             num = _read_digits(key)
             if num is not None:

@@ -20,7 +20,7 @@ from pico_utils import settings as _settings, ticks_diff as _ticks_diff, ticks_m
 from pico_utils import BLACK, BBLUE, BCYAN, BGREEN, BLUE, BMAGENTA, BRED, BWHITE, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 LOW_MEMORY = 60000  # below this, idle apps are unloaded before opening another
 # News's digests want more: below this, idle apps go before they load. On the
 # device (2026-12-11) the load kept every text from 265 KB free, went titles
@@ -50,6 +50,7 @@ _APP_MODULES = (
     "settings",
     "cal",
     "transfer",
+    "reader",
 )
 
 
