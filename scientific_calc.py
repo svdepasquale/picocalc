@@ -2,10 +2,12 @@ import gc
 import math
 
 from pico_utils import clip, paged_lines, safe_input, clear_screen, screen_header
-from pico_utils import DISPLAY_WIDTH
+from pico_utils import DISPLAY_WIDTH, BCYAN, BGREEN, GREY
+from pico_utils import drawn as _drawn, footer as _footer, headline as _headline
+from pico_utils import paint as _paint, update_header as _update_header
 
 
-MODULE_VERSION = "2026-10-12.1"
+MODULE_VERSION = "2026-12-16.1"
 MAX_HISTORY = 20
 MAX_EXPR_LEN = 160
 MAX_VARS = 50
@@ -95,7 +97,10 @@ def _prepare_expr(expr):
 
 
 def _print_result(expr, result):
-    print("=", _format_result(result))
+    if _drawn() is not None:
+        _headline("= " + _format_result(result), 2, BGREEN)
+    else:
+        print("=", _format_result(result))
     _store(expr, result)
 
 
@@ -481,16 +486,20 @@ def _calc_help():
     print("q or empty line  exit")
 
 
+def _angle():
+    return "degrees" if DEG_MODE else "radians"
+
+
 def calc():
-    screen_header("Calculator")
-    print("expr h=help q/empty=exit")
-    print("+5 or *2 continues from ans")
-    print("Mode:", "deg" if DEG_MODE else "rad")
+    screen_header("Calculator", True, _angle())
+    _footer((("Enter", "result"), ("h", "help"), ("deg rad", "angles"), ("q", "back")))
+    print(_paint("2^10  sqrt(2)  sin(pi/6)  log(8,2)  170/3", GREY))
+    print(_paint("+5 or *2 goes on from the last result", GREY))
     print("")
     try:
         while True:
             try:
-                expr = safe_input("> ").strip()
+                expr = safe_input(_paint("> ", BCYAN)).strip()
             except Exception:
                 expr = ""
 
@@ -507,6 +516,8 @@ def calc():
             command = _COMMANDS.get(expr[:-2] if expr.endswith("()") else expr)
             if command is not None:
                 command()
+                if _drawn() is not None:
+                    _update_header("Calculator", True, _angle())
                 continue
 
             if len(expr) > MAX_EXPR_LEN:

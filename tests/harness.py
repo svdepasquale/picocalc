@@ -1,5 +1,7 @@
 # Shared part of the host-side checks. One file per area imports it:
-#   test_core.py    pico_utils, gfx and its console, menu, go, main, default_style
+#   test_core.py    pico_utils, menu, go, main, default_style
+#   test_gfx.py     gfx, its console, fonts, icons, themes
+#   test_screens.py the apps' drawn screens: nothing off the screen, the keys
 #   test_net.py     wifi_manager, weather, pico_utils' network helpers
 #   test_ai.py      ai_chat (Claude and OpenAI-compatible servers)
 #   test_news.py    rss_news (its feeds), notes
@@ -48,6 +50,14 @@ def check(name, got, want):
     if got != want:
         FAILS.append(name)
         print("FAIL", name, "\n  got: ", repr(got), "\n  want:", repr(want))
+
+
+def plain(text):
+    # without the colour codes paint() adds
+    out = ""
+    for i, part in enumerate(text.split("\x1b[")):
+        out += part if i == 0 else part[part.find("m") + 1 :]
+    return out
 
 
 # scratch files and folders, all tests/_tmp_* (git ignores them)
@@ -213,7 +223,7 @@ class CutRaw:
 
 
 # gfx drawing on a display that records the calls: the gfx and console tests of
-# test_core.py and the apps test of test_tools.py use it
+# test_gfx.py, test_screens.py, the games and the apps test of test_tools.py use it
 
 
 class FakeDisplay:
@@ -248,18 +258,18 @@ class FakeDisplay:
 def with_display(body):
     import gfx
 
-    saved = (gfx.surface, gfx._terminal, gfx._clear_screen, gfx._status_text, gfx._move_up)
+    saved = (gfx.surface, gfx._terminal, gfx._clear_screen, gfx._status_parts, gfx._move_up)
     fake = FakeDisplay()
     vt = FakeVt()
     try:
         gfx.surface = lambda: fake
         gfx._terminal = lambda: vt
         gfx._clear_screen = lambda: vt.drawn.append("<clear>")
-        gfx._status_text = lambda: "12:34  WiFi"
+        gfx._status_parts = lambda: ("12:34", True, (87, False), "")
         gfx._move_up = lambda fb, dst, src, n: fake.calls.append(("move_up", dst, src, n))
         body(fake, vt)
     finally:
-        gfx.surface, gfx._terminal, gfx._clear_screen, gfx._status_text, gfx._move_up = saved
+        gfx.surface, gfx._terminal, gfx._clear_screen, gfx._status_parts, gfx._move_up = saved
         gfx._FB[0] = None
         pu._CONSOLE[0] = None
 

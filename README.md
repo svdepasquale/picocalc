@@ -11,15 +11,25 @@ Wi-Fi + AI + RSS/Miniflux + Clock + Calendar + Notes + Weather + Scientific Calc
 - a file manager (view, edit with the firmware's editor, run, delete) and
   an Apps list that runs any `.py` you drop in `/sd/apps`
 - single-key navigation (no Enter) in menus, viewers and pagers; arrows work
-- on the official PicoCalc firmware the toolkit uses the whole 53x40 screen
-  and shows accented text correctly (see "Screen" below)
+- a drawn interface: icons, big digits, cards, gauges and eight colour themes
+  (see "Look" below)
+- on the official PicoCalc firmware accented text shows correctly (see
+  "Screen" below)
 - every module still works from the REPL with short aliases
 
 <p>
 <img src="docs/screens/launcher.png" width="24%" alt="The launcher">
+<img src="docs/screens/weather.png" width="24%" alt="Weather">
+<img src="docs/screens/clock.png" width="24%" alt="Clock">
+<img src="docs/screens/calendar.png" width="24%" alt="Calendar">
+<img src="docs/screens/music.png" width="24%" alt="Music">
+<img src="docs/screens/piano.png" width="24%" alt="Synth piano">
+<img src="docs/screens/settings.png" width="24%" alt="Settings">
+<img src="docs/screens/games.png" width="24%" alt="Games">
 <img src="docs/screens/tetris.png" width="24%" alt="Tetris">
 <img src="docs/screens/space.png" width="24%" alt="Space Raid">
-<img src="docs/screens/weather.png" width="24%" alt="Weather">
+<img src="docs/screens/sunset.png" width="24%" alt="The Sunset theme">
+<img src="docs/screens/paper.png" width="24%" alt="The Paper theme">
 </p>
 
 ## Quick install
@@ -48,7 +58,9 @@ From the sources instead: "First-time setup" below, or `tools/deploy.sh`.
 - `main.py` → opens the launcher at boot where the firmware has no frozen `main.py`
 - `menu.py` → launcher: one key per app
 - `gfx.py` → draws straight on the screen: the launcher, and a screen console for what apps print
-- `gfx_native.py` → native-code (viper) helpers for that console
+- `gfx_native.py` → native-code (viper) helpers for text, icons and that console
+- `fonts.py`, `digits.py`, `icons.py` → the fonts and icons, made by `tools/make_assets.py` (licences: [THIRD-PARTY.md](THIRD-PARTY.md))
+- `themes.py` → the eight colour themes
 - `files.py` → file manager for flash and the SD card
 - `apps.py` → runs the `.py` files in `/sd/apps` (or `/apps` on flash)
 - `games.py` → the Games list, best scores on the SD card, the keyboard read as a game pad
@@ -109,21 +121,22 @@ It opens by itself when the PicoCalc is switched on; from the REPL,
 c Calendar   t Transfer   o Settings
 ```
 
-- an app's key opens it; ↑/↓ and Enter work too
-- under the list a panel says what the highlighted app does and its keys
-- each app has its own one-key sub-menu (keys shown in yellow); `q`/Esc goes back
-- the title bar shows time, Wi-Fi and battery; some apps show a hint
-  (Wi-Fi state, AI model, weather city, open notes)
+- the apps are a grid of icons under a big clock: an app's key opens it, the
+  arrows and Enter work too
+- under the grid a panel says what the highlighted app does, with a hint for
+  some (Wi-Fi state, AI model, weather city, open notes)
+- beside the clock: the date, Wi-Fi, battery, and a line with the track that
+  plays, else the weather if read in the last hour, else the free memory
+- each app shows its keys at the bottom of the screen; `q`/Esc goes back
 - at start it asks the radio to join a saved network (the last one used
-  first, no scan) and is drawn at once; the title bar says WiFi when the
+  first, no scan) and is drawn at once; the Wi-Fi icon shows when the
   link is up, and the clock is set from NTP behind it (Settings can turn
   this off)
 - `q` leaves to the REPL; `import go` reopens it
 - `mpremote` or Thonny connecting over USB also leaves to the REPL, so
   they get it at once (the screen says `REPL (USB host)`)
 - it draws straight into the screen's memory (`gfx.py`) instead of printing
-  through the terminal: the whole screen in ~40 ms instead of ~550, a move
-  in ~10 ms instead of ~100
+  through the terminal: the whole screen in ~70 ms, a move in ~17 ms
 
 ### How it opens at power-on
 The official ClockworkPi firmware freezes its own `boot.py` and `main.py`
@@ -145,7 +158,7 @@ not tried).
 
 ## Screen
 On the official PicoCalc firmware `pico_utils` reads the terminal size
-(53x40) and uses 52 columns and 25-line pages, sized for the screen
+(53x40) and uses 52 columns and 20-line pages, sized for the screen
 console below; elsewhere it falls back to 32x8.
 
 The firmware's terminal draws each character as a CP437 glyph, and its
@@ -172,23 +185,31 @@ to C one at a time from a Python loop). While the launcher runs, nothing
 goes through it: the launcher draws into the screen's memory with C calls
 (`gfx.py`), and what the apps print is drawn the same way by gfx's screen
 console, a run of text at a time. Measured: a screen of 20 accented
-headlines in 66 ms instead of 307, a streamed AI answer 65 ms instead of
-164. The apps look like the launcher: a 12-pixel title bar, 10-pixel
-rows, highlight bars across the screen, separators as lines, solid bars.
-From the REPL (`q` in the launcher) the firmware terminal is back.
+headlines in 93 ms instead of 307; a streamed AI answer took 65 ms instead of
+164 (measured with the 6x8 font, before the 6x12 one). An app's screen is
+a 24-pixel header, 22 rows of text and the keys at the bottom, which stay put
+while the text scrolls. From the REPL (`q` in the launcher) the firmware
+terminal is back, and the same apps print plain text.
 
-One more firmware bug, in the screen's own font: three glyphs have seven
-rows instead of eight, so everything from code 0x8E on was drawn one to
-three rows up (`ò`, `ù`, `·`, the launcher's icons). gfx draws those from
-a realigned copy.
+gfx brings its own fonts: the firmware's 6x8 one is small, and everything from
+code 0x8E on (`ò`, `ù`, `·`) is drawn one to three rows up, because three of
+its glyphs have seven rows instead of eight.
 
 ## Look
-Colours (the terminal's 16-colour palette), a title bar with time, Wi-Fi
-and battery, bars for RAM/flash/battery, a big block-digit clock and a
-progress bar for the countdown. `s.colors()` (System → `c`) shows the
-palette. Everything on screen is drawn rather than printed while the
-launcher runs: highlight bars, thin separator lines, solid bars, the
-PICOCALC logo in square blocks and the clock's digits as solid blocks.
+The launcher and the apps are drawn, not printed: 24x24 icons, Spleen's
+fonts from 6x12 to 32x64, cards, gauges, sliders and switches. Weather shows
+the sky, the next 24 hours as a curve and five days; Clock has the stopwatch
+on the same screen; Music is a player with a timeline; the piano shows which
+key plays what.
+
+Eight themes change every colour at once, games included: Ink (the default),
+Nord, Sunset, Forest, Amber, Phosphor, Paper (dark on light) and Classic (the
+terminal's own colours). Settings → Colours, ←/→ to try them. A theme is 16
+colours in `themes.py`: the screen shows 16 at a time, and all of them follow
+the palette. System → `c` shows it.
+
+At the REPL the same functions print text: `m.report()`, `s.info()`,
+`c.live()`...
 
 ## Keys
 Menus, viewers and pagers react to single keys, no Enter:
@@ -436,10 +457,13 @@ Countdown:
 - `q`/Esc cancels
 
 Live clock:
-- `c.live()` → big block-digit clock updating every second; any key returns
+- `c.live()` → big clock updating every second; any key returns
 
-In the launcher, Clock → `z` sets the zone with one key: `1` Italy/CET
-(UTC+1 with EU summer time), `2` UK, `3` UTC, `4` any other offset.
+In the launcher Clock is one screen: the time in big digits, the date, UTC,
+and the stopwatch. `t` starts and stops it (it goes on while you use other
+apps), `c` is the countdown (seconds, or `1:30`), `s` sets the clock from the
+internet, `z` the zone: `1` Italy/CET (UTC+1 with EU summer time), `2` UK,
+`3` UTC, `4` any other offset.
 
 Full command list:
 - `c.ver()` / `c.help()` / `c.h()`
@@ -447,7 +471,11 @@ Full command list:
 ## Notes / Todo
 Persistent notes stored in `notes_data.json` on flash. Max 50 notes.
 Timestamps use local time (the `c.set_utc_offset()` value) and stay blank
-until the clock is set with `c.sync()`. In the viewer `x` toggles done.
+until the clock is set with `c.sync()`.
+
+In the launcher Notes opens on the list: Enter reads one, `a` adds, `x` ticks
+it off, `d` deletes it (after a `y`), `c` clears the ones that are done. From
+the REPL (in the `t.view()` viewer `x` toggles done too):
 
 - `import notes as t`
 - `t.add('Buy milk')` → quick add (title auto-generated)
@@ -477,7 +505,8 @@ Default location: Rome (41.9, 12.5). Change with:
 Commands:
 - `import weather as m`
 - `m.report()` / `m.r()` → current weather and the 3-day forecast from one
-  request (the launcher's Weather screen)
+  request (the launcher's Weather screen draws the same, with the next 24
+  hours and five days: `m.show()`)
 - `m.now()` / `m.w()` → current temperature, wind, conditions
 - `m.forecast()` / `m.fc()` → 3-day forecast (min/max temp + conditions)
 - `m.forecast(7)` / `m.fc(7)` → up to 7 days
@@ -544,7 +573,7 @@ Full command list:
 - Space pauses, `+`/`-` (or ↑/↓) set the volume (0-16), ←/→ previous/next
   track, `q` stops
 - `b` keeps it playing **in the background**: back to the launcher, the
-  playlist goes on while you use the other apps (the title bar shows ► and
+  playlist goes on while you use the other apps (the header shows a ► and
   Music's line the track). It is fed from every key wait, so an app that
   blocks for a while (a network request) pauses it for that long. Open
   Music again for the controls; `q` there stops it, and so does leaving the
@@ -763,6 +792,7 @@ may not stall a transfer for longer.
 `o` in the launcher, or `import settings; settings.show()`. ↑/↓ choose,
 ←/→ (or Enter) change, `q` back. Everything is kept in `/settings.json`.
 
+- **Colours**: the theme (see "Look"), changed while you look at it.
 - **Screen brightness** (1-15) and **keyboard light** (off, 1-7): the
   keyboard controller forgets them when the PicoCalc is switched off, so
   the launcher sets them again at start. Alt+, and Alt+. (screen) and

@@ -1,13 +1,14 @@
-"""Launcher for standalone PicoCalc use: an app's key (or arrows + Enter) opens it."""
+"""Launcher for standalone PicoCalc use: a grid of apps; an app's key (or arrows + Enter) opens it."""
 
 import gc
 import sys
 
 import gfx
-from pico_utils import DISPLAY_WIDTH, clean as _clean
+import icons
+from pico_utils import clean as _clean, clock_synced as _clock_synced, footer as _footer
 from pico_utils import ensure_screen as _ensure_screen
-from pico_utils import key_bar as _key_bar, load_json as _load_json, paint as _paint
-from pico_utils import read_key as _read_key, read_line as _read_line
+from pico_utils import load_json as _load_json, local_time as _local_time
+from pico_utils import pick as _pick, read_key as _read_key, read_line as _read_line
 from pico_utils import screen_header as _screen_header
 from pico_utils import wait_key as _wait_key, wifi_connected as _wifi_connected
 from pico_utils import refresh_status as _refresh_status, status_version as _status_version
@@ -16,10 +17,10 @@ from pico_utils import apply_settings as _apply_settings, screen_on as _screen_o
 from pico_utils import activity as _activity, background_work as _background_work
 from pico_utils import holds_work as _working
 from pico_utils import settings as _settings, ticks_diff as _ticks_diff, ticks_ms as _ticks_ms
-from pico_utils import BLACK, BCYAN, BWHITE, BYELLOW, GREY, WHITE
+from pico_utils import BLACK, BBLUE, BCYAN, BGREEN, BLUE, BMAGENTA, BRED, BWHITE, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-11.2"
+MODULE_VERSION = "2026-12-16.1"
 LOW_MEMORY = 60000  # below this, idle apps are unloaded before opening another
 # News's digests want more: below this, idle apps go before they load. On the
 # device (2026-12-11) the load kept every text from 265 KB free, went titles
@@ -78,12 +79,11 @@ def _load(name):
 
 
 def _choose(title, body, keys):
-    # A sub-screen: optional body, a hint bar, then the next key (None = back).
+    # A sub-screen: optional body, its keys, then the next key (None = back).
     _screen_header(title)
     if body is not None:
         body()
-    print(_paint("─" * DISPLAY_WIDTH, GREY))
-    _key_bar(keys + (("q", "back"),))
+    _footer(keys + (("q", "back"),))
     key = _read_key()
     return None if key in _BACK else key
 
@@ -96,24 +96,19 @@ def _wifi():
     while True:
         key = _choose(
             "WiFi",
-            w.print_connection_status,
-            (("c", "connect"), ("s", "saved"), ("f", "forget")),
+            w.show_status,
+            (("c", "connect"), ("s", "saved networks")),
         )
         if key is None:
             return
         if key == "c":
+            _screen_header("WiFi")
+            print("")
             w.ac()
             _refresh_status()
             _wait_key()
         elif key == "s":
-            w.saved()
-            _wait_key()
-        elif key == "f":
-            if w.saved():
-                number = _read_line("Forget # then Enter: ")
-                if number:
-                    w.forget(number)
-            _wait_key()
+            w.saved_screen()
 
 
 def _ai():
@@ -140,6 +135,8 @@ def _news():
         )
         if key is None:
             return
+        _screen_header("News")
+        print("")
         if key == "f":
             if n.latest(show=False):
                 n.view(1)
@@ -161,13 +158,10 @@ def _news():
 def _weather():
     m = _load("weather")
 
-    def body():
-        m.report(3)  # now and the forecast, one request
-
     fetch = True
     while True:
         if fetch:
-            key = _choose("Weather", body, (("r", "refresh"), ("c", "city")))
+            key = _choose("Weather", m.show, (("r", "refresh"), ("c", "city")))
         else:
             key = _read_key()  # a stray key: no new request, the screen stays
             key = None if key in _BACK else key
@@ -175,34 +169,17 @@ def _weather():
             return
         fetch = key in ("r", "c")
         if key == "c":
-            city = _read_line("City then Enter: ")
+            _screen_header("Weather")
+            print("")
+            city = _read_line(" City, then Enter: ")
             if city:
+                print("")
                 m.set_city(city)
                 _wait_key()
 
 
 def _notes():
-    t = _load("notes")
-    while True:
-        key = _choose(
-            "Notes",
-            t.count,
-            (("v", "view"), ("a", "add"), ("l", "list"), ("c", "clear done")),
-        )
-        if key is None:
-            return
-        if key == "v":
-            if t.view() is None:
-                _wait_key()
-        elif key == "a":
-            t.add_lines()
-            _wait_key()
-        elif key == "l":
-            t.ls()
-            _wait_key()
-        elif key == "c":
-            t.clear_done()
-            _wait_key()
+    _load("notes").screen()
 
 
 def _calc():
@@ -214,8 +191,10 @@ def _synth():
 
 
 def _set_zone(c):
-    print("1 Italy/CET  2 UK  3 UTC  4 other")
-    zone = _read_key()
+    zone = _pick("Time zone", ("Italy, central Europe", "UK, Ireland, Portugal", "UTC", "Another offset"))[1]
+    zone = "" if zone is None else str(zone + 1)
+    _screen_header("Time zone")
+    print("")
     if zone == "1":
         c.set_utc_offset(1)
         c.set_dst(True)
@@ -237,25 +216,22 @@ def _set_zone(c):
 def _clock():
     c = _load("clock_ntp")
     while True:
-        key = _choose(
-            "Clock",
-            c.date,
-            (("l", "live"), ("s", "sync"), ("t", "timer"), ("c", "countdown"), ("z", "zone")),
-        )
-        if key is None:
+        key = c.screen()
+        if key in _BACK:
             return
-        if key == "l":
-            c.live()
+        if key == "t":
+            c.timer_toggle()  # its words are under the screen drawn next
         elif key == "s":
+            _screen_header("Clock")
+            print("")
             c.sync()
             _wait_key()
-        elif key == "t":
-            c.timer_toggle()
-            _wait_key()
         elif key == "c":
-            secs = _read_line("Seconds then Enter: ")
+            _screen_header("Countdown")
+            print("")
+            secs = _read_line(" Seconds (or m:ss), then Enter: ")
             if secs:
-                c.countdown(secs)
+                c.countdown(c.seconds(secs))
                 _wait_key()
         elif key == "z":
             _set_zone(c)
@@ -370,13 +346,16 @@ def _hint_notes():
     return "{} open".format(open_count)
 
 
-def _hint_calendar():
-    from pico_utils import clock_synced, local_time
+_DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTHS = ("January", "February", "March", "April", "May", "June")
+_MONTHS += ("July", "August", "September", "October", "November", "December")
 
-    if not clock_synced():
+
+def _hint_calendar():
+    if not _clock_synced():
         return ""
-    t = local_time()
-    return "{} {} {}".format(("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[t[6]], t[2], ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")[t[1] - 1])
+    t = _local_time()
+    return "{} {} {}".format(_DAYS[t[6]][:3], t[2], _MONTHS[t[1] - 1][:3])
 
 
 def _hint_transfer():
@@ -397,228 +376,171 @@ def _hint_settings():
     return "screen off {}".format("{} s".format(seconds) if seconds < 60 else "{} min".format(seconds // 60))
 
 
+# key, icon, its colour, name, what opens it, its hint
 _APPS = (
-    ("1", "≈", "WiFi", _wifi, _hint_wifi),
-    ("2", "»", "AI chat", _ai, _hint_ai),
-    ("3", "¶", "News", _news, None),
-    ("4", "°", "Weather", _weather, _hint_weather),
-    ("5", "≡", "Notes", _notes, _hint_notes),
-    ("6", "±", "Calculator", _calc, None),
-    ("7", "∩", "Synth piano", _synth, None),
-    ("8", "Θ", "Clock", _clock, None),
-    ("9", "■", "System", _system, None),
-    ("0", "▬", "Files", _files, None),
-    ("m", "ƒ", "Music", _music, _hint_music),
-    ("a", "►", "Apps", _apps, _hint_apps),
-    ("g", "▲", "Games", _games, _hint_games),
-    ("c", "╬", "Calendar", _calendar, _hint_calendar),
-    ("t", "↕", "Transfer", _transfer, _hint_transfer),
-    ("o", "τ", "Settings", _setup, _hint_settings),
+    ("1", icons.WIFI, BBLUE, "WiFi", _wifi, _hint_wifi),
+    ("2", icons.CHAT, BMAGENTA, "AI chat", _ai, _hint_ai),
+    ("3", icons.NEWS, BYELLOW, "News", _news, None),
+    ("4", icons.WEATHER, BCYAN, "Weather", _weather, _hint_weather),
+    ("5", icons.NOTES, BYELLOW, "Notes", _notes, _hint_notes),
+    ("6", icons.CALC, BGREEN, "Calculator", _calc, None),
+    ("7", icons.PIANO, BCYAN, "Synth piano", _synth, None),
+    ("8", icons.CLOCK, BRED, "Clock", _clock, None),
+    ("9", icons.SYSTEM, BGREEN, "System", _system, None),
+    ("0", icons.FOLDER, BYELLOW, "Files", _files, None),
+    ("m", icons.MUSIC, BRED, "Music", _music, _hint_music),
+    ("a", icons.APPS, BBLUE, "Apps", _apps, _hint_apps),
+    ("g", icons.GAMES, BMAGENTA, "Games", _games, _hint_games),
+    ("c", icons.CALENDAR, BRED, "Calendar", _calendar, _hint_calendar),
+    ("t", icons.TRANSFER, BBLUE, "Transfer", _transfer, _hint_transfer),
+    ("o", icons.SETTINGS, BCYAN, "Settings", _setup, _hint_settings),
 )
 _KEY_INDEX = dict((app[0], i) for i, app in enumerate(_APPS))
 _ABOUT = {
-    "1": (
-        "Join a saved network or scan for a new one, forget old ones. The menu joins a saved network by itself at start.",
-        (("c", "connect"), ("s", "saved"), ("f", "forget")),
-    ),
-    "2": (
-        "Ask Claude (Opus unless you pick another) or a server on your network. Answers appear as they are written.",
-        (("Enter", "send"), ("empty line", "back")),
-    ),
-    "3": (
-        "Headlines from your RSS feeds and Miniflux. With a digest category set, it opens on the day's digests.",
-        (("f", "feeds"), ("m", "Miniflux"), ("v", "last list"), ("d", "mark read")),
-    ),
-    "4": (
-        "Weather now and for the next days from Open-Meteo, for the city you choose.",
-        (("r", "refresh"), ("c", "city")),
-    ),
-    "5": (
-        "Notes and todos kept on flash: add them, tick them off, clear the done ones.",
-        (("v", "view"), ("a", "add"), ("l", "list"), ("c", "clear done")),
-    ),
-    "6": (
-        "Scientific calculator: trig, logs, conversions. Start a line with +5 or *2 to go on from the last result.",
-        (("Enter", "result"), ("h", "help"), ("q", "back")),
-    ),
-    "7": (
-        "The keyboard turns into a piano on the speakers: z to m play the notes, s d g h j the sharps.",
-        (("+/-", "octave"), ("1-4", "wave"), ("q", "back")),
-    ),
-    "8": (
-        "Clock set from the internet, a big live clock, a stopwatch and a countdown that beeps.",
-        (("l", "live"), ("s", "sync"), ("t", "timer"), ("c", "countdown"), ("z", "zone")),
-    ),
-    "9": (
-        "Memory, flash, battery, Wi-Fi and uptime at a glance, plus a key test and the colour chart.",
-        (("k", "key test"), ("c", "colours")),
-    ),
-    "0": (
-        "Browse the flash and the SD card: read text files, edit them, run .py files, delete.",
-        (("e", "edit"), ("r", "run"), ("d", "delete"), ("n", "new file")),
-    ),
-    "m": (
-        "WAV files from the SD card on the speakers or the headphones. Convert MP3s on the computer with tools/to_wav.sh.",
-        (("Enter", "play"), ("Space", "pause"), ("+/-", "volume"), ("\u2190\u2192", "track")),
-    ),
-    "a": (
-        "Your own programs: every .py file in /sd/apps shows up here and runs with one key.",
-        (("Enter", "run"), ("q", "back")),
-    ),
-    "g": (
-        "Snake, Tetris and Space Raid, a side-scrolling shooter like the old Nokia's Space Impact. Best scores stay on the SD card.",
-        (("\u2191\u2193", "choose"), ("Enter", "play"), ("p", "pause"), ("q", "back")),
-    ),
-    "c": (
-        "The month with week numbers; Sundays and Italian holidays in red, Easter included.",
-        (("\u2190\u2192", "month"), ("\u2191\u2193", "year"), ("t", "today")),
-    ),
-    "t": (
-        "Files between a computer and the SD card over Wi-Fi: open the address shown in a browser, type the PIN.",
-        (("q", "stop"),),
-    ),
-    "o": (
-        "Screen and keyboard light, when the screen dims and goes off, Wi-Fi at start, switching off. Power button: screen off.",
-        (("←→", "change"), ("Enter", "do"), ("q", "back")),
-    ),
+    "1": "Join a saved network or scan for a new one, forget old ones. The menu joins a saved network by itself at start.",
+    "2": "Ask Claude (Opus unless you pick another) or a server on your network. Answers appear as they are written.",
+    "3": "Headlines from your RSS feeds and Miniflux. With a digest category set, it opens on the day's digests.",
+    "4": "Weather now and for the next days from Open-Meteo, for the city you choose.",
+    "5": "Notes and todos kept on flash: add them, tick them off, clear the done ones.",
+    "6": "Scientific calculator: trig, logs, conversions. Start a line with +5 or *2 to go on from the last result.",
+    "7": "The keyboard turns into a piano on the speakers: z to m play the notes, s d g h j the sharps.",
+    "8": "Clock set from the internet, a big live clock, a stopwatch and a countdown that beeps.",
+    "9": "Memory, flash, battery, Wi-Fi and uptime at a glance, plus a key test and the colour chart.",
+    "0": "Browse the flash and the SD card: read text files, edit them, run .py files, delete.",
+    "m": "WAV files from the SD card on the speakers or the headphones. MP3s: convert them with tools/to_wav.sh.",
+    "a": "Your own programs: every .py file in /sd/apps shows up here and runs with one key.",
+    "g": "Snake, Tetris and Space Raid, a shooter like the old Nokia's Space Impact. Best scores stay on the SD card.",
+    "c": "The month with week numbers; Sundays and Italian holidays in red, Easter included.",
+    "t": "Files between a computer and the SD card over Wi-Fi: open the address shown in a browser, type the PIN.",
+    "o": "Colours, screen and keyboard light, when the screen goes off, Wi-Fi at start, switching off.",
 }
 
 
 # ── drawing ─────────────────────────────────────
-# Straight into the framebuffer (gfx), never print(): a full draw takes
-# ~40 ms and a move ~10 ms, against ~550 and ~100 ms through the terminal
-# (measured 2026-10-06). A move still repaints only two rows and the panel.
+# Straight into the framebuffer (gfx), never print(). The time on top, a grid
+# of 4x4 apps, what the highlighted one does, the keys. A move repaints two
+# tiles and the panel.
 
-_X = gfx.CHAR_W  # left margin
-_ROW_H = 10  # 8-pixel font, 2 pixels of air
-_LIST_Y = gfx.TITLE_H + 4  # first app row
-_PANEL_Y = _LIST_Y + len(_APPS) * _ROW_H + 6  # separator above the panel
+_COLS = 4
+_HERO_H = 44
+_TILE_W = 76
+_TILE_H = 48
+_GRID_X = 8
+_GRID_Y = _HERO_H + 2
+_PANEL_Y = _GRID_Y + _TILE_H * (len(_APPS) // _COLS) + 2
+_PANEL_H = 56
 _PANEL_TEXT = 3  # description lines
-_PANEL_H = (_PANEL_TEXT + 2) * _ROW_H + 6
-_TEXT_COLS = gfx.COLUMNS - 3
-_FOOTER_Y = gfx.HEIGHT - 16  # separator, then the key bar
-_BLOCK = 6  # logo pixel pitch
-# Text in font codes and logo blocks, made once: each conversion costs more
-# than drawing the text (gfx timings).
-_FOOTER_KEYS = tuple(
-    (gfx.cp(k), gfx.cp(v)) for k, v in (("↑↓", "choose"), ("Enter/key", "open"), ("q", "REPL"))
-)
-_CELLS = []  # (key, icon, label) per app
-_PANELS = {}  # app key -> (title, description lines, key pairs)
-_LOGO = []  # (x, y, colour) per block
-_LOGO_FONT = {
-    "P": ("████ ", "█   █", "████ ", "█    ", "█    "),
-    "I": ("███", " █ ", " █ ", " █ ", "███"),
-    "C": (" ████", "█    ", "█    ", "█    ", " ████"),
-    "O": (" ███ ", "█   █", "█   █", "█   █", " ███ "),
-    "A": (" ███ ", "█   █", "█████", "█   █", "█   █"),
-    "L": ("█    ", "█    ", "█    ", "█    ", "█████"),
-}
+_TEXT_COLS = 49
+_FOOTER_KEYS = (("\u2191\u2193\u2190\u2192", "choose"), ("Enter", "open"), ("q", "REPL"))
+# Text in font codes, made once: each conversion costs more than drawing the
+# text (gfx timings).
+_LABELS = []  # (key, name, the name's x in its tile) per app
+_PANELS = {}  # app key -> description lines
 
 
-def _cells():
-    if not _CELLS:
-        _CELLS.extend(tuple(gfx.cp(part) for part in app[:3]) for app in _APPS)
-    return _CELLS
+def _labels():
+    if not _LABELS:
+        for app in _APPS:
+            name = gfx.cp(app[3])
+            _LABELS.append((gfx.cp(app[0]), name, (_TILE_W - len(name) * gfx.CHAR_W) // 2))
+    return _LABELS
 
 
-def _row(index, hints, selected):
-    key, icon, label = _cells()[index]
-    y = _LIST_Y + index * _ROW_H
-    gfx.fill_rect(0, y, gfx.WIDTH, _ROW_H, BCYAN if selected else BLACK)
-    y += 1
-    gfx.text(key, _X, y, BLACK if selected else BYELLOW)
-    gfx.text(icon, _X * 4, y, BLACK if selected else BCYAN)
-    gfx.text(label, _X * 7, y, BLACK if selected else WHITE)
-    if hints[index]:
-        gfx.text(hints[index], _X * 20, y, BLACK if selected else GREY)
-
-
-def _panel_text(index):
-    key = _APPS[index][0]
-    if key not in _PANELS:
-        _, icon, label = _cells()[index]
-        about, keys = _ABOUT[key]
-        lines = [gfx.cp(line) for line in _wrap_text(about, _TEXT_COLS)[:_PANEL_TEXT]]
-        pairs = tuple((gfx.cp(k), gfx.cp(v)) for k, v in keys)
-        _PANELS[key] = (icon + b" " + label, lines, pairs)
-    return _PANELS[key]
+def _tile(index, selected):
+    key, name, at = _labels()[index]
+    tint = _APPS[index][2]
+    x = _GRID_X + index % _COLS * _TILE_W
+    y = _GRID_Y + index // _COLS * _TILE_H
+    gfx.fill_rect(x, y, _TILE_W, _TILE_H, BLACK)
+    if selected:
+        gfx.card(x + 1, y, _TILE_W - 2, _TILE_H - 1, tint)
+    gfx.text(key, x + 6, y + 2, BLACK if selected else GREY)
+    gfx.icon(_APPS[index][1], x + 26, y + 5, BLACK if selected else tint)
+    gfx.text(name, x + at, y + 32, BLACK if selected else WHITE)
 
 
 def _panel(index, hints):
-    # What the highlighted app does, and its keys.
-    title, lines, keys = _panel_text(index)
-    gfx.fill_rect(0, _PANEL_Y + 1, gfx.WIDTH, _PANEL_H, BLACK)
-    y = _PANEL_Y + 5
-    x = gfx.text(title, _X, y, BCYAN)
+    # What the highlighted app does.
+    key = _APPS[index][0]
+    if key not in _PANELS:
+        _PANELS[key] = [gfx.cp(line) for line in _wrap_text(_ABOUT[key], _TEXT_COLS)[:_PANEL_TEXT]]
+    gfx.card(6, _PANEL_Y, 308, _PANEL_H, BLUE)
+    y = _PANEL_Y + 4
+    x = gfx.text(_labels()[index][1], 13, y, _APPS[index][2])
     if hints[index]:
-        gfx.text(hints[index], x + 2 * gfx.CHAR_W, y, GREY)
-    for i, line in enumerate(lines):
-        gfx.text(line, _X, y + (i + 1) * _ROW_H, WHITE)
-    gfx.key_bar(keys, _X, y + (_PANEL_TEXT + 1) * _ROW_H + 2)
-
-
-def _word(word, line):
-    return " ".join(_LOGO_FONT[ch][line] for ch in word)
+        gfx.right(hints[index][: (307 - x) // gfx.CHAR_W - 2], 307, y, GREY)
+    for line in _PANELS[key]:
+        y += gfx.CHAR_H
+        gfx.text(line, 13, y, WHITE)
 
 
 def _machine_line():
-    # Bytes in font codes: 0xFA is the CP437 middle dot.
-    impl = sys.implementation
-    board = getattr(impl, "_machine", "").split(" with ")[0].replace("Raspberry Pi ", "")
-    parts = (board, "MicroPython " + ".".join(str(n) for n in impl.version[:3]))
-    parts = [p for p in parts if p] + ["{} KB free".format(_mem_free() // 1024)]
-    return b"  \xfa  ".join(p.encode() for p in parts)
+    gc.collect()  # else it counts what the last app left behind as used
+    board = getattr(sys.implementation, "_machine", "").split(" with ")[0].replace("Raspberry Pi ", "")
+    return "{}  {} KB free".format(board, _mem_free() // 1024).strip()
 
 
-def _logo_top():
-    top = _PANEL_Y + _PANEL_H + 1
-    return top + (_FOOTER_Y - top - 5 * _BLOCK - 16) // 2
+def _news_line():
+    # The second line under the date: the music playing, the last weather
+    # read in this session, else the machine.
+    name = _music_playing()
+    if name:
+        return "\u25ba " + _clean(name)
+    weather = sys.modules.get("weather")
+    return (weather.brief() if weather is not None else "") or _machine_line()
 
 
-def _logo():
-    # PICOCALC in block letters and a status line, between panel and footer.
-    top = _logo_top()
-    if not _LOGO:
-        cells = len(_word("PICO", 0)) + 2 + len(_word("CALC", 0))
-        x0 = (gfx.WIDTH - cells * _BLOCK) // 2
-        for line in range(5):
-            x = x0
-            for word, color in (("PICO", BCYAN), ("CALC", BWHITE)):
-                for ch in _word(word, line):
-                    if ch != " ":
-                        _LOGO.append((x, top + line * _BLOCK, color))
-                    x += _BLOCK
-                x += 2 * _BLOCK
-    for x, y, color in _LOGO:
-        gfx.fill_rect(x, y, _BLOCK - 1, _BLOCK - 1, color)
-    gfx.center(_machine_line(), top + 5 * _BLOCK + 8, GREY)
+def _hero():
+    # The time and the date; PicoCalc until the clock is set.
+    gfx.fill_rect(0, 0, gfx.WIDTH, _HERO_H, BLACK)
+    if _clock_synced():
+        t = _local_time()
+        gfx.digits("{:02d}:{:02d}".format(t[3], t[4]), 8, 6, BWHITE)
+        gfx.text("{} {} {}".format(_DAYS[t[6]][:3], t[2], _MONTHS[t[1] - 1]), 100, 9, WHITE)
+        x = 100
+    else:
+        gfx.title("PicoCalc", 8, 6, BWHITE, 2)
+        x = 146
+    room = (gfx.WIDTH - 8 - x) // gfx.CHAR_W
+    gfx.text(_news_line()[:room], x, 24, GREY)
+    gfx.status(gfx.WIDTH - 8, 9, False)
+
+
+def _minute():
+    return _local_time()[4] if _clock_synced() else None
 
 
 def _draw(selected, hints):
     gfx.begin()
     gfx.clear()
-    gfx.title_bar("PicoCalc")
+    _hero()
     for index in range(len(_APPS)):
-        _row(index, hints, index == selected)
-    gfx.hline(0, _PANEL_Y, gfx.WIDTH, GREY)
+        _tile(index, index == selected)
     _panel(selected, hints)
-    _logo()
-    gfx.hline(0, _FOOTER_Y, gfx.WIDTH, GREY)
-    gfx.key_bar(_FOOTER_KEYS, _X, _FOOTER_Y + 5)
+    gfx.footer((_FOOTER_KEYS,))
 
 
 def _move(old, new, hints):
-    _row(old, hints, False)
-    _row(new, hints, True)
+    _tile(old, False)
+    _tile(new, True)
     _panel(new, hints)
+
+
+def _step(selected, key):
+    # The app an arrow leads to; rows and columns wrap around.
+    count = len(_APPS)
+    if key == "left":
+        return (selected - 1) % count
+    if key == "right":
+        return (selected + 1) % count
+    return (selected + (_COLS if key == "down" else -_COLS)) % count
 
 
 def _hints():
     out = []
     for app in _APPS:
         try:
-            out.append(app[4]() if app[4] else "")
+            out.append(app[5]() if app[5] else "")
         except Exception:
             out.append("")
     return out
@@ -627,7 +549,7 @@ def _hints():
 def _launch(index):
     gfx.app()  # what the app prints is drawn by gfx's console
     try:
-        _APPS[index][3]()
+        _APPS[index][4]()
     except KeyboardInterrupt:
         pass
     except MemoryError:
@@ -679,11 +601,13 @@ def _loop(connect):
     redraw = True
     status = _status_version()
     titled = _ticks_ms()
+    minute = _minute()
     while True:
         if redraw:
             _draw(selected, hints)
             redraw = False
             titled = _ticks_ms()
+            minute = _minute()
             if READY_MS[0] is None:
                 READY_MS[0] = titled  # ticks start at 0 at power-on: the boot time
         try:
@@ -696,15 +620,16 @@ def _loop(connect):
                 status = _status_version()
                 hints = _hints()
                 redraw = True
-            elif _ticks_diff(_ticks_ms(), titled) >= REFRESH_MS:
-                gfx.title_bar("PicoCalc")
+            elif minute != _minute() or _ticks_diff(_ticks_ms(), titled) >= REFRESH_MS:
+                minute = _minute()
+                _hero()
                 titled = _ticks_ms()
             continue
         if key in _BACK:
             break
-        if key in ("up", "down"):
+        if key in ("up", "down", "left", "right"):
             old = selected
-            selected = (selected + (1 if key == "down" else -1)) % len(_APPS)
+            selected = _step(selected, key)
             _move(old, selected, hints)
             continue
         if key == "enter":

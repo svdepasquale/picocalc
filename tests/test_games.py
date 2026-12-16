@@ -471,8 +471,8 @@ def test_tetris_plays_through():
             pu._key_byte = REAL_KEY_BYTE
             unswap(tetris, saved)
             undo(sleeps)
-        texts = [c[1] for c in fake.calls if c[0] == "text" and isinstance(c[1], str)]
-        check("panels drawn", "NEXT" in texts, True)
+        texts = [c[1] for c in fake.calls if c[0] == "text"]
+        check("panels drawn", b"Next" in texts, True)
 
     with_display(body)
 

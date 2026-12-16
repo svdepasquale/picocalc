@@ -13,11 +13,14 @@ from pico_utils import (
     poll_key as _poll_key,
     speakers_busy as _speakers_busy,
     wait_key as _wait_key,
+    drawn as _drawn,
+    footer as _footer,
+    BLACK, BLUE, BCYAN, BMAGENTA, BWHITE, GREY, WHITE,
     DISPLAY_WIDTH,
 )
 
 
-MODULE_VERSION = "2026-12-11.2"
+MODULE_VERSION = "2026-12-16.1"
 
 # ── audio ───────────────────────────────────────
 SAMPLE_RATE = 22050
@@ -517,10 +520,65 @@ def beep(times=1, hz=880, ms=120):
     return True
 
 
+# The drawn piano: an octave, 44-pixel keys with the letter that plays each.
+_WHITES = ("z", "x", "c", "v", "b", "n", "m")
+_BLACKS = (("s", 0), ("d", 1), ("g", 3), ("h", 4), ("j", 5))  # after which white key
+_PIANO_Y = 112
+_INKS = [BWHITE, BLACK, BLUE, WHITE]  # white key, its letters, black key, its letters
+
+
+def _draw_key(gfx, letter, down=False):
+    name = NOTE_NAMES[_KEYS[letter]]
+    for i, white in enumerate(_WHITES):
+        if white == letter:
+            x = 6 + i * 44
+            gfx.card(x, _PIANO_Y, 42, 176, BCYAN if down else _INKS[0])
+            ink = BLACK if down else _INKS[1]
+            gfx.title(letter, x + 17, _PIANO_Y + 130, ink)
+            gfx.center(name, _PIANO_Y + 152, ink, x, 42)
+            for black, after in _BLACKS:  # the sharps on its edges, over it
+                if after in (i - 1, i):
+                    _draw_key(gfx, black)
+            return
+    for black, after in _BLACKS:
+        if black == letter:
+            x = 6 + after * 44 + 29
+            gfx.fill_rect(x - 2, _PIANO_Y, 30, 106, BLACK)
+            gfx.card(x, _PIANO_Y - 2, 26, 106, BMAGENTA if down else _INKS[2])
+            ink = BLACK if down else _INKS[3]
+            gfx.title(letter, x + 9, _PIANO_Y + 66, ink)
+            gfx.center(name, _PIANO_Y + 86, ink, x, 26)
+
+
+def _draw_piano(gfx):
+    _screen_header("Synth piano")
+    # white keys stay the light ones on a light theme (Paper) too
+    _INKS[:] = (BLUE, WHITE, BWHITE, BLACK) if gfx.light() else (BWHITE, BLACK, BLUE, WHITE)
+    out = "PWM" if _use_pwm else "I2S"
+    facts = (("octave", str(_oct)), ("wave", "square" if _use_pwm else _wave), ("volume", str(_vol)), ("out", out))
+    for i, (label, value) in enumerate(facts):
+        x = 6 + i * 78
+        gfx.card(x, 32, 74, 42)
+        gfx.center(label, 37, GREY, x, 74)
+        gfx.title(value, x + (74 - len(value) * 8) // 2, 52, BCYAN if i == 0 else WHITE)
+    for letter in _WHITES:
+        _draw_key(gfx, letter)
+    keys = [("z-m s-j", "play"), ("+/-", "octave")]
+    if not _use_pwm:
+        keys.append(("1-4", "wave"))
+    _footer(keys + [("q", "back")])
+    gfx.center("volume and tunes: help() in the REPL", 88, GREY)
+
+
 def piano():
     """Interactive piano: each key plays at once, no Enter."""
+    gfx = _drawn()
+
     def _show_piano():
-        _screen_header("~~ Synthesizer ~~")
+        if gfx is not None:
+            _draw_piano(gfx)
+            return
+        _screen_header("Synth piano")
         out = "PWM" if _use_pwm else "I2S"
         print("  C# D#    F# G# A#")
         print("  s  d     g  h  j")
@@ -536,7 +594,8 @@ def piano():
         print("q/Esc=quit r=redraw")
 
     if _use_pwm and _speakers_busy():
-        _screen_header("~~ Synthesizer ~~")
+        _screen_header("Synth piano")
+        print("")
         print("Music is playing in the background on the")
         print("speakers: stop it in Music (q), then play.")
         _wait_key()
@@ -552,18 +611,29 @@ def piano():
             if key == "+":
                 print()
                 octave(min(_oct + 1, 8))
+                if gfx is not None:
+                    _show_piano()
             elif key == "-":
                 print()
                 octave(max(_oct - 1, 0))
+                if gfx is not None:
+                    _show_piano()
             elif key in ("1", "2", "3", "4"):
                 print()
                 wave(WAVES[int(key) - 1])
+                if gfx is not None:
+                    _show_piano()
             elif key == "r":
                 _show_piano()
             elif key in _KEYS:
                 semi = _KEYS[key]
-                print(NOTE_NAMES[semi], end=" ")
+                if gfx is not None:
+                    _draw_key(gfx, key, True)
+                else:
+                    print(NOTE_NAMES[semi], end=" ")
                 _play_freq(_midi_freq((_oct + 1) * 12 + semi), _dur)
+                if gfx is not None:
+                    _draw_key(gfx, key)
     except KeyboardInterrupt:
         pass
     finally:

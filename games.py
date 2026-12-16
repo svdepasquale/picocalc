@@ -18,9 +18,9 @@ from pico_utils import sleep_ms as _sleep_ms, speakers_busy as _speakers_busy
 from pico_utils import ticks_add as _ticks_add
 from pico_utils import ticks_diff as _ticks_diff, ticks_ms as _ticks_ms
 from pico_utils import _TICK, _picocalc, _stdin_poll, _terminal, _tick
-from pico_utils import BLACK, BCYAN, BGREEN, BRED, BWHITE, BYELLOW, GREY, WHITE
+from pico_utils import BLACK, BCYAN, BGREEN, BMAGENTA, BRED, BWHITE, BYELLOW, GREY, WHITE
 
-MODULE_VERSION = "2026-11-10.1"
+MODULE_VERSION = "2026-12-16.1"
 
 # (module, name, what it is)
 GAMES = (
@@ -350,35 +350,9 @@ class Clock:
 def title(text, right=b""):
     """The game's title bar: name left, `right` (its score...) right."""
     gfx.fill_rect(0, 0, gfx.WIDTH, gfx.TITLE_H, _pu.BLUE)
-    gfx.text(text, gfx.CHAR_W, 2, BWHITE)
+    gfx.text(text, gfx.CHAR_W, 0, BWHITE)
     if right:
-        right = gfx.cp(right)
-        gfx.text(right, gfx.WIDTH - (len(right) + 1) * gfx.CHAR_W, 2, BWHITE)
-
-
-def _keys_width(pairs):
-    return sum((len(k) + len(v) + 3) * gfx.CHAR_W for k, v in pairs) - 2 * gfx.CHAR_W
-
-
-def box(lines, keys=(), color=BCYAN):
-    """A framed box in the middle of the screen: (text, colour) lines, then a
-    row of (key, label) hints. Returns its (x, y, w, h)."""
-    rows = [(gfx.cp(t), c) for t, c in lines]
-    pairs = tuple((gfx.cp(k), gfx.cp(v)) for k, v in keys)
-    width = max([len(t) * gfx.CHAR_W for t, _ in rows] + [_keys_width(pairs) if pairs else 0])
-    w = min(gfx.WIDTH - 8, width + 32)
-    h = len(rows) * 14 + (18 if pairs else 0) + 20
-    x = (gfx.WIDTH - w) // 2
-    y = (gfx.HEIGHT - h) // 2
-    gfx.fill_rect(x, y, w, h, color)
-    gfx.fill_rect(x + 2, y + 2, w - 4, h - 4, BLACK)
-    ty = y + 12
-    for text, c in rows:
-        gfx.center(text, ty, c)
-        ty += 14
-    if pairs:
-        gfx.key_bar(pairs, (gfx.WIDTH - _keys_width(pairs)) // 2, ty + 6)
-    return x, y, w, h
+        gfx.right(right, gfx.WIDTH - gfx.CHAR_W, 0, BWHITE)
 
 
 _RESUME = ("enter", " ", "p", "P")
@@ -390,7 +364,7 @@ def pause(pad, sound, key=None):
     play on (the caller redraws), False: quit."""
     sound.quiet()
     pad.clear()
-    box((("Paused", BYELLOW),), (("Enter", "play"), ("m", "sound"), ("q", "quit")))
+    gfx.box((("Paused", BYELLOW),), (("Enter", "play"), ("m", "sound"), ("q", "quit")))
     if key == "power":
         _screen_off()  # the key that wakes it does nothing else
     while True:
@@ -417,7 +391,7 @@ def game_over(pad, sound, score, best_score, new_best, extra=None):
         lines.append(("New best!", BGREEN))
     else:
         lines.append(("Best {}".format(best_score), GREY))
-    box(lines, (("Enter", "again"), ("q", "back")))
+    gfx.box(lines, (("Enter", "again"), ("q", "back")), BYELLOW if new_best else BCYAN)
     if new_best:
         sound.tune(((523, 90), (659, 90), (784, 90), (1047, 180)))
     else:
@@ -446,6 +420,49 @@ def play(name):
         gc.collect()
 
 
+_CARD_H = 64
+
+
+def _card(index, selected):
+    # A game as a card: its picture, name, what it is, the best score
+    import icons
+
+    name, label, about = GAMES[index]
+    n, tint = ((icons.SNAKE, BGREEN), (icons.TETRIS, BMAGENTA), (icons.SHIP, BCYAN))[index]
+    y = 32 + index * (_CARD_H + 6)
+    gfx.card(6, y, 308, _CARD_H, tint if selected else _pu.BLUE)
+    gfx.icon(n, 16, y + 8, BLACK if selected else tint, 2)
+    gfx.title(label, 78, y + 12, BLACK if selected else BWHITE)
+    gfx.text("{}  {}".format(index + 1, about), 78, y + 36, BLACK if selected else GREY)
+    score = best(name)
+    if score:
+        gfx.right("best", 302, y + 14, BLACK if selected else GREY)
+        gfx.right(str(score), 302, y + 34, BLACK if selected else BYELLOW)
+
+
+def _choose_card(pos):
+    # The list drawn as cards: (key, position), as pick()
+    _pu.screen_header("Games")
+    _pu.footer((("↑↓", "choose"), ("Enter", "play"), ("q", "back")))
+    for i in range(len(GAMES)):
+        _card(i, i == pos)
+    gfx.center("in a game: p pauses, m turns the sound off", 258, GREY)
+    while True:
+        try:
+            key = _read_key()
+        except KeyboardInterrupt:
+            return "esc", pos
+        if key in ("up", "down"):
+            old = pos
+            pos = (pos + (1 if key == "down" else -1)) % len(GAMES)
+            _card(old, False)
+            _card(pos, True)
+        elif key in ("1", "2", "3"):
+            return "enter", int(key) - 1
+        elif key in _BACK or key in ("enter", "right"):
+            return key, pos
+
+
 def show():
     """The games list: Enter (or 1-3) plays one, q goes back."""
     pos = 0
@@ -456,7 +473,10 @@ def show():
             for g in GAMES:
                 score = best(g[0])
                 hints.append("best {}".format(score) if score else g[2])
-            key, pos = _pick("Games", labels, hints, (("↑↓", "choose"), ("Enter", "play"), ("q", "back")), pos)
+            if _pu.drawn() is not None:
+                key, pos = _choose_card(pos)
+            else:
+                key, pos = _pick("Games", labels, hints, (("↑↓", "choose"), ("Enter", "play"), ("q", "back")), pos)
             if key in _BACK:
                 return
             if key in ("enter", "right"):

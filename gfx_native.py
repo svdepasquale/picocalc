@@ -1,16 +1,105 @@
-"""Native-code (viper) helpers for gfx's screen console: find control bytes,
+"""Native-code (viper) helpers for gfx: draw text and icons, find control bytes,
 turn UTF-8 into the font's CP437 codes, move framebuffer rows. gfx imports
 this in a try and falls back to Python where viper is missing (CPython, the
 unix port on arm64)."""
 
 import micropython
 
-MODULE_VERSION = "2026-10-06.1"
+MODULE_VERSION = "2026-12-16.1"
 
 # Flags in the high half of to_codes()' result.
 SPECIAL = 1  # box/block codes, drawn as lines and rectangles
 SLOW = 2  # a character that folds to several (…, €): convert in Python
-HIGH = 4  # codes from 0x8E: the firmware font is misaligned there
+
+
+@micropython.viper
+def row6(fb, codes, font, q):
+    # One console row of text: 6x12 glyphs (codes 0x10-0xFF) with their
+    # background, at an even x, so each glyph line is three whole bytes.
+    # q (int32): the first byte's offset in fb, how many codes, then the byte
+    # for two background pixels, background + text, text + background, two
+    # text pixels. 25 full rows in 13.7 ms (measured 2026-12-16), as fast as
+    # the firmware's 6x8 text() over a fill_rect().
+    p = ptr8(fb)
+    s = ptr8(codes)
+    f = ptr8(font)
+    a = ptr32(q)
+    at = a[0]
+    n = a[1]
+    i = 0
+    while i < n:
+        c = s[i]
+        if c < 16:
+            c = 32
+        g = (c - 16) * 12
+        end = g + 12
+        d = at + i * 3
+        while g < end:
+            r = f[g]
+            p[d] = a[2 + (r >> 6)]
+            p[d + 1] = a[2 + ((r >> 4) & 3)]
+            p[d + 2] = a[2 + ((r >> 2) & 3)]
+            g += 1
+            d += 160
+        i += 1
+
+
+@micropython.viper
+def glyphs(fb, codes, font, q):
+    # Glyphs of any size (text, digits, icons) at any x, y, `scale` times
+    # bigger. q (int32): x, y, colour, background (-1: none), width, height,
+    # first code, how many glyphs the font has, scale, how many codes. What
+    # would fall outside the 320x320 screen is not drawn; a code the font
+    # lacks is a space (an empty cell where it has none).
+    p = ptr8(fb)
+    s = ptr8(codes)
+    f = ptr8(font)
+    a = ptr32(q)
+    x = a[0]
+    fg = a[2]
+    bg = a[3]
+    w = a[4]
+    h = a[5]
+    size = a[8]
+    n = a[9]
+    line = (w + 7) >> 3
+    wide = w * size
+    i = 0
+    while i < n:
+        c = s[i] - a[6]
+        if c < 0 or c >= a[7]:
+            c = 32 - a[6]
+        if c >= 0 and c < a[7] and x >= 0 and x + wide <= 320:
+            g = c * h * line
+            y = a[1]
+            j = 0
+            while j < h:
+                k = 0
+                while k < size:
+                    if y >= 0 and y < 320:
+                        z = y * 320 + x
+                        b = 0
+                        while b < w:
+                            v = bg
+                            if f[g + (b >> 3)] & (0x80 >> (b & 7)):
+                                v = fg
+                            m = 0
+                            while m < size:
+                                if v >= 0:
+                                    o = p[z >> 1]
+                                    if z & 1:
+                                        p[z >> 1] = (o & 0xF0) | v
+                                    else:
+                                        p[z >> 1] = (o & 0x0F) | (v << 4)
+                                z += 1
+                                m += 1
+                            b += 1
+                    y += 1
+                    k += 1
+                g += line
+                j += 1
+        x += wide
+        i += 1
 
 
 @micropython.viper
@@ -129,7 +218,7 @@ def ver():
 
 def help():
     print("-- gfx_native: viper helpers for gfx --")
-    print("scan, to_codes, kinds_of, move_up")
+    print("row6, glyphs, scan, to_codes, kinds_of, move_up")
 
 
 def h():

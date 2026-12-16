@@ -12,7 +12,7 @@ from pico_utils import sleep_ms as _sleep_ms
 from pico_utils import BLACK, BLUE, BBLUE, BCYAN, BGREEN, BMAGENTA, BRED, BWHITE, BYELLOW
 from pico_utils import CYAN, GREEN, GREY, MAGENTA, RED, WHITE, YELLOW
 
-MODULE_VERSION = "2026-11-10.1"
+MODULE_VERSION = "2026-12-16.1"
 
 W = 10
 H = 22  # 20 rows on screen under 2 hidden ones, where pieces come in
@@ -320,19 +320,19 @@ class View:
         games.title("Tetris")
         right = BX + W * CELL
         bottom = BY + (H - HIDDEN) * CELL
-        fb.fill_rect(BX - 4, BY - 4, W * CELL + 7, 2, GREY)
-        fb.fill_rect(BX - 4, bottom + 1, W * CELL + 7, 2, GREY)
-        fb.fill_rect(BX - 4, BY - 4, 2, bottom - BY + 7, GREY)
-        fb.fill_rect(right + 1, BY - 4, 2, bottom - BY + 7, GREY)
+        fb.fill_rect(BX - 4, BY - 4, W * CELL + 7, 2, BLUE)
+        fb.fill_rect(BX - 4, bottom + 1, W * CELL + 7, 2, BLUE)
+        fb.fill_rect(BX - 4, BY - 4, 2, bottom - BY + 7, BLUE)
+        fb.fill_rect(right + 1, BY - 4, 2, bottom - BY + 7, BLUE)
         for r in range(HIDDEN, H):
             self.row(g, r)
-        for label, y in (("HOLD", 26), ("SCORE", 84), ("LEVEL", 118), ("LINES", 152), ("BEST", 186)):
-            fb.text(label, _LEFT, y, GREY)
-        fb.text("NEXT", _RIGHT, 26, GREY)
-        y = 214
+        for label, y in (("Hold", 24), ("Score", 82), ("Level", 116), ("Lines", 150), ("Best", 184)):
+            gfx.text(label, _LEFT, y, GREY)
+        gfx.text("Next", _RIGHT, 24, GREY)
+        y = 205
         for pair in _KEY_PAIRS:
-            gfx.key_bar((pair,), _RIGHT - 6, y)
-            y += 13
+            gfx.key_bar((pair,), _RIGHT - 6, y, GREY)
+            y += 16
         self.shown = self.key = self.stats = self.hold = self.queue = None
         self.panel(g, best)
         self.piece(g)
@@ -406,8 +406,8 @@ class View:
         stats = (g.score, g.level, g.lines, max(best, g.score))
         if stats != self.stats:
             for value, y in zip(stats, (96, 130, 164, 198)):
-                fb.fill_rect(_LEFT, y, BX - _LEFT - 6, 8, BLACK)
-                fb.text(str(value), _LEFT, y, BWHITE)
+                fb.fill_rect(_LEFT, y, BX - _LEFT - 6, 12, BLACK)
+                gfx.text(str(value), _LEFT, y, BWHITE)
             self.stats = stats
         if self.hold != (g.hold, g.held):
             _mini(fb, g.hold, _LEFT, 40, g.held)

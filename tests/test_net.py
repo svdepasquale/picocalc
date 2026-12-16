@@ -110,6 +110,23 @@ def _with_weather(body, online=True):
     return out
 
 
+def test_weather_in_a_line():
+    def run():
+        now = [5000]
+        weather._ticks_ms = lambda: now[0]
+        check("nothing read yet", weather.brief(), "")
+        weather._LAST_FETCH[:] = [{"current": {"temperature": 7.5, "weathercode": 3}}, 3, 5000]
+        now[0] += weather.BRIEF_MS - 1
+        check("within the hour", weather.brief().startswith("7.5\u00b0 "), True)
+        now[0] += 1
+        check("then it is old", weather.brief(), "")
+        now[0] = 5001
+        weather._LAST_FETCH[2] = None
+        check("another place", weather.brief(), "")
+
+    _with_weather(run)
+
+
 def test_weather_network_error_in_words():
     def run():
         weather._http_module = lambda: FailingRequests(OSError(-2))
@@ -576,8 +593,8 @@ def test_weather_screen_stray_key():
     reports = []
 
     class Weather:
-        def report(self, days):
-            reports.append(days)
+        def show(self):
+            reports.append(1)
 
     choose_keys = ["x", None]
     read_keys = ["y", "r"]
@@ -591,7 +608,7 @@ def test_weather_screen_stray_key():
         menu._weather()
     finally:
         unswap(menu, saved)
-    check("fetched twice: at start and on r", reports, [3, 3])
+    check("fetched twice: at start and on r", reports, [1, 1])
     check("every key read", (choose_keys, read_keys), ([], []))
 
 

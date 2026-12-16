@@ -23,10 +23,11 @@ from pico_utils import ticks_diff as _ticks_diff, ticks_ms as _ticks_ms
 from pico_utils import wait_key as _wait_key
 from pico_utils import set_status_extra as _set_status_extra, set_tick as _set_tick
 from pico_utils import sort_by as _sort_by
-from pico_utils import BCYAN, BGREEN, BRED, BYELLOW, GREY
+from pico_utils import drawn as _drawn, footer as _footer, preview_lines as _preview_lines
+from pico_utils import BCYAN, BGREEN, BLACK, BLUE, BRED, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-11-10.1"
+MODULE_VERSION = "2026-12-16.1"
 MUSIC_DIRS = ("/sd/music", "/sd")
 FRAMES = 4096  # samples per DMA buffer: 186 ms at 22,050 Hz
 STEP = 1024  # samples read and converted per pump step
@@ -306,23 +307,68 @@ def _drain(ch):
 # ── playing ─────────────────────────────────────
 
 
-_KEYS = (("Space", "pause"), ("←→", "track"), ("+/-", "vol"), ("b", "background"), ("q", "stop"))
+_KEYS = (("Space", "pause"), ("←→", "track"), ("+/-", "vol"), ("b", "behind"), ("q", "stop"))
+
+
+def _draw_player(gfx, name, info, total_s):
+    # The now-playing screen: what does not change while a track plays
+    import icons
+
+    channels, rate, bits = info[:3]
+    gfx.card(6, 32, 308, 92)
+    gfx.card(16, 44, 68, 68, BRED)
+    gfx.icon(icons.MUSIC, 26, 54, BLACK, 2)
+    label = name[:-4] if name.lower().endswith(".wav") else name
+    for i, line in enumerate(_preview_lines(label.replace("_", " "), 26, 3)):
+        gfx.title(line, 98, 42 + i * 18)
+    gfx.text("{} kHz  {}  {}-bit".format(round(rate / 1000, 1), "stereo" if channels == 2 else "mono", bits), 98, 104, GREY)
+    gfx.icon(icons.VOLUME, 14, 204, GREY)
+    if rate * channels * bits // 8 > MAX_BYTES_PER_S:
+        gfx.center("High rate: it may stutter (22050 Hz is plenty)", 270, BYELLOW)
+
+
+def _draw_status(gfx, played_s, total_s, paused, under):
+    import icons
+
+    gfx.fill_rect(0, 136, gfx.WIDTH, 60, BLACK)
+    gfx.meter(16, 142, 288, played_s / total_s if total_s else 0, BCYAN, 8)
+    gfx.text(_clock(played_s), 16, 156, WHITE)
+    gfx.right(_clock(total_s), 304, 156, GREY)
+    gfx.icon(icons.PAUSE if paused else icons.PLAY, 148, 160, BYELLOW if paused else BGREEN)
+    x = 48
+    for i in range(VOLUME_MAX):
+        h = 4 + i * 5 // 4
+        gfx.fill_rect(x, 203, 10, 23, BLACK)
+        gfx.fill_rect(x, 226 - h, 10, h, BGREEN if i < _volume else BLUE)
+        x += 15
+    gfx.fill_rect(290, 212, 24, 12, BLACK)
+    gfx.right(str(_volume), 308, 212, WHITE)
+    if under:
+        gfx.fill_rect(0, 250, gfx.WIDTH, 12, BLACK)
+        gfx.center("{} gaps: the SD card is too slow".format(under), 250, BRED)
 
 
 def _draw(name, info, total_s, background=True):
     channels, rate, bits = info[:3]
     _screen_header("Music")
+    keys = _KEYS if background else [pair for pair in _KEYS if pair[0] != "b"]
     print("\x1b[?25l", end="")  # no blinking cursor while playing
+    if _drawn() is not None:
+        _footer(keys)
+        _draw_player(_drawn(), name, info, total_s)
+        return
     print(" " + _paint("ƒ " + _clip(name, DISPLAY_WIDTH - 4), BCYAN))
     print(_paint("   {} Hz  {}  {}-bit  {}".format(rate, "stereo" if channels == 2 else "mono", bits, _clock(total_s)), GREY))
     if rate * channels * bits // 8 > MAX_BYTES_PER_S:
         print(_paint("   High rate: it may stutter (22050 Hz is plenty)", BYELLOW))
     print("\x1b[11;1H" + _paint("─" * DISPLAY_WIDTH, GREY))
-    keys = _KEYS if background else [pair for pair in _KEYS if pair[0] != "b"]
     print("  ".join(_paint(k, BYELLOW) + " " + v for k, v in keys), end="")
 
 
 def _status(played_s, total_s, paused, under):
+    if _drawn() is not None:
+        _draw_status(_drawn(), played_s, total_s, paused, under)
+        return
     width = DISPLAY_WIDTH - 14
     fraction = played_s / total_s if total_s else 0
     line = "\x1b[6;1H\x1b[K {:>5} {} {}".format(_clock(played_s), _bar(fraction, width, BCYAN), _clock(total_s))
@@ -680,6 +726,7 @@ def player(start=0):
         tracks = songs()
         if not tracks:
             _screen_header("Music")
+            print("")
             print("No .wav files in /sd/music or /sd.")
             print("")
             print("MP3 can't be decoded on the PicoCalc: convert")
@@ -717,7 +764,8 @@ def player(start=0):
                     p.stop()
                     p = None
             if failed is not None:
-                print("\x1b[13;1H" + _paint("Can't play: {}".format(failed), BRED))
+                _screen_header("Music")
+                print("\r\n" + _paint("Can't play: {}".format(failed), BRED))
                 _wait_key()
             if result == "back":
                 _bg_start(p, tracks, pos)

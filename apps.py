@@ -14,7 +14,7 @@ from pico_utils import background_work as _background_work, holds_work as _holds
 from pico_utils import _CONSOLE, GREY
 
 
-MODULE_VERSION = "2026-11-10.1"
+MODULE_VERSION = "2026-12-16.1"
 APP_DIRS = ("/sd/apps", "/apps")
 HEADER = "# picocalc-app:"
 HEADER_LINES = 5  # the header is looked for in the first lines only
@@ -165,6 +165,7 @@ def launcher():
         found = discover()
         if not found:
             _screen_header("Apps")
+            print("")
             print("No apps yet: put .py files in /sd/apps.")
             print("Optional first line:")
             print("  # picocalc-app: Name | what it does")

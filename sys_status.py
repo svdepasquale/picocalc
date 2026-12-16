@@ -1,15 +1,18 @@
 import gc
 import os
+import sys
 import time
 
 import pico_utils as _pu
 from pico_utils import screen_header, paged_lines, format_bytes, ticks_ms, ticks_diff
 from pico_utils import PAGE_LINES, battery as _battery, sort_by as _sort_by
 from pico_utils import paint as _paint, bar as _bar, clean as _clean
-from pico_utils import GREEN, YELLOW, RED, GREY, BWHITE, BLACK
+from pico_utils import drawn as _drawn
+from pico_utils import GREEN, YELLOW, RED, GREY, BWHITE, BLACK, WHITE
+from pico_utils import BCYAN, BGREEN, BMAGENTA, BRED, BYELLOW
 
 
-MODULE_VERSION = "2026-10-12.3"
+MODULE_VERSION = "2026-12-16.1"
 KEY_LOG = "keylog.txt"
 KEY_LOG_MAX = 16384
 KEY_LOG_BATCH = 20  # keys per write to keylog.txt: one flash write per batch, not per key
@@ -155,8 +158,82 @@ def _level_color(fraction):
     return YELLOW if fraction < 0.9 else RED
 
 
+def _flash_use():
+    # (fraction used, free bytes) of the flash
+    st = os.statvfs("/")
+    total = st[0] * st[2]
+    free = st[0] * st[3]
+    return ((total - free) / total if total else 0), free
+
+
+def _gauge(gfx, y, icon, tint, label, value, fraction, color):
+    gfx.card(6, y, 308, 44)
+    gfx.icon(icon, 16, y + 10, tint)
+    gfx.text(label, 52, y + 7, GREY)
+    gfx.right(value, 302, y + 7, BWHITE)
+    gfx.meter(52, y + 25, 250, fraction, color, 10)
+
+
+def _bright(fraction):
+    # usage, as _level_color(), in the colours that read on a card
+    return BGREEN if fraction < 0.7 else BYELLOW if fraction < 0.9 else BRED
+
+
+def _draw_info(gfx):
+    import icons
+
+    gc.collect()
+    free = gc.mem_free()
+    used = gc.mem_alloc()
+    frac = used / (free + used) if free + used else 0
+    _gauge(gfx, 30, icons.SYSTEM, BMAGENTA, "Memory", format_bytes(free) + " free", frac, _bright(frac))
+    frac, free = _flash_use()
+    _gauge(gfx, 78, icons.CHIP, BCYAN, "Flash", format_bytes(free) + " free", frac, _bright(frac))
+    bat = _battery()
+    if bat is not None:
+        level, charging = bat
+        color = BGREEN if level > 40 else BYELLOW if level > 15 else BRED
+        words = "{}%{}".format(level, " charging" if charging else "")
+        _gauge(gfx, 126, icons.BATTERY, BGREEN, "Battery", words, level / 100, color)
+    ssid = address = ""
+    try:
+        import network
+
+        w = network.WLAN(network.STA_IF)
+        if w.isconnected():
+            address = w.ifconfig()[0]
+            ssid = _clean(w.config("ssid"))
+    except Exception:
+        pass
+    speed = ""
+    try:
+        import machine
+
+        speed = "{} MHz".format(machine.freq() // 1000000)
+    except Exception:
+        pass
+    impl = sys.implementation
+    facts = (
+        ("Up", _uptime_text()),
+        ("CPU", speed),
+        ("Wi-Fi", ssid or "off"),
+        ("Address", address or "none"),
+        ("MicroPython", ".".join(str(n) for n in impl.version[:3])),
+        ("Board", getattr(impl, "_machine", "").split(" with ")[0].replace("Raspberry Pi ", "")),
+    )
+    for i, (label, value) in enumerate(facts):
+        x = 6 + i % 2 * 156
+        y = 174 + i // 2 * 41
+        gfx.card(x, y, 152, 37)
+        gfx.text(label, x + 10, y + 5, GREY)
+        gfx.text(value[:22], x + 10, y + 19, WHITE)
+
+
 def info(header=True):
     """Dashboard: RAM, flash, battery, uptime, network, CPU."""
+    if not header and _drawn() is not None:  # the launcher's screen
+        _draw_info(_drawn())
+        return True
     if header:
         screen_header("System")
     gc.collect()
@@ -165,10 +242,7 @@ def info(header=True):
     frac = used / (free + used) if free + used else 0
     print("RAM    {}  {} free".format(_bar(frac, 16, _level_color(frac)), format_bytes(free)))
     try:
-        st = os.statvfs("/")
-        total = st[0] * st[2]
-        ffree = st[0] * st[3]
-        frac = (total - ffree) / total if total else 0
+        frac, ffree = _flash_use()
         print("Flash  {}  {} free".format(_bar(frac, 16, _level_color(frac)), format_bytes(ffree)))
     except Exception:
         print("Flash  n/a")

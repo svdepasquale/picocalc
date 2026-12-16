@@ -345,7 +345,7 @@ def test_json_replies_and_one_pager():
         ai._render_response_detail({"model": "m", "elapsed_ms": 7, "prompt": "q?", "answer": "a."}, 0, 1)
     finally:
         unswap(ai, saved)
-    check("detail: one pager", shown, ["[1/1] m", "ms: 7", "Q:", "q?", "---", "A:", "a."])
+    check("detail: one pager", [plain(line) for line in shown], ["m", "ms: 7", "Q:", "q?", "---", "A:", "a."])
 
 
 def test_network_errors_in_words():

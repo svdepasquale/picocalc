@@ -3,13 +3,13 @@ highlighted, Sundays and Italian public holidays in red (Easter computed).
 Left/right change the month, up/down the year, t comes back to today."""
 
 from pico_utils import _weekday
-from pico_utils import clock_synced as _clock_synced, key_bar as _key_bar
+from pico_utils import clock_synced as _clock_synced, drawn as _drawn, footer as _footer
 from pico_utils import local_time as _local_time, paint as _paint
 from pico_utils import read_key as _read_key, screen_header as _screen_header
-from pico_utils import BCYAN, BLACK, BRED, GREY, WHITE, DISPLAY_WIDTH, SCREEN_ROWS
+from pico_utils import BCYAN, BLACK, BLUE, BRED, GREY, WHITE, SCREEN_ROWS
 
 
-MODULE_VERSION = "2026-10-12.1"
+MODULE_VERSION = "2026-12-16.1"
 MONTHS = (
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
@@ -156,6 +156,48 @@ def notes(year, month, today=None):
     return out
 
 
+def _draw_month(gfx, year, month, today):
+    # The month as a grid of 40x29 cells, the week's number on the left
+    marked = holidays(year)
+    gfx.title("{} {}".format(MONTHS[month - 1], year), 10, 30, BCYAN)
+    if today and today[:2] == (year, month):
+        y, m, d = today
+        gfx.right("day {}  week {}".format(day_of_year(y, m, d), iso_week(y, m, d)[1]), 310, 33, GREY)
+    for column, name in enumerate(DAYS):
+        gfx.center(name[:3], 52, BRED if column == 6 else GREY, 34 + column * 40, 40)
+    y = 67
+    for week, days in grid(year, month):
+        gfx.right(str(week), 26, y + 9, GREY)
+        for column, day in enumerate(days):
+            if not day:
+                continue
+            x = 34 + column * 40
+            holiday = (month, day) in marked
+            now = today == (year, month, day)
+            gfx.card(x + 1, y, 38, 27, BCYAN if now else BLUE)
+            color = BLACK if now else BRED if holiday or column == 6 else GREY if column == 5 else WHITE
+            words = str(day)
+            gfx.title(words, x + 20 - 4 * len(words), y + 5, color)
+            if holiday:
+                gfx.fill_rect(x + 12, y + 22, 16, 2, BLACK if now else BRED)
+        y += 29
+    y += 2
+    for (m, d), name in sorted(marked.items()):
+        if m == month and y <= 286:
+            gfx.right(str(d), 26, y, BRED)
+            gfx.text(name[:45], 36, y, WHITE)
+            y += 13
+
+
+def _print_month(year, month, today):
+    lines = month_lines(year, month, today)
+    room = SCREEN_ROWS - len(lines) - 6
+    extra = notes(year, month, today)
+    if len(extra) <= room:
+        lines += [""] + extra
+    print("\n".join(lines))
+
+
 def _today():
     t = _local_time()
     return t[0], t[1], t[2]
@@ -175,14 +217,12 @@ def show():
             year, month = today[0], today[1]
         title = "Calendar" if synced else "Calendar (clock not set)"
         _screen_header(title)
-        lines = month_lines(year, month, today)
-        room = SCREEN_ROWS - len(lines) - 6
-        extra = notes(year, month, today)
-        if len(extra) <= room:
-            lines += [""] + extra
-        print("\n".join(lines))
-        print(_paint("─" * DISPLAY_WIDTH, GREY))
-        _key_bar((("←→", "month"), ("↑↓", "year"), ("t", "today"), ("q", "back")))
+        gfx = _drawn()
+        if gfx is not None:
+            _draw_month(gfx, year, month, today)
+        else:
+            _print_month(year, month, today)
+        _footer((("←→", "month"), ("↑↓", "year"), ("t", "today"), ("q", "back")))
         key = _read_key()
         if key in _QUIT:
             return None
