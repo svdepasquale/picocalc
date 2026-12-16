@@ -39,7 +39,6 @@ def test_gfx_text_and_mode():
         check("a title with a degree sign is in 6x12", gfx.title("20\u00b0", 10, 0), 10 + 18)
         check("whole", fake.calls[-1][:3], ("text", b"20\xf8", 10))
         check("a headline with one is left to printing", gfx.CON.headline(["fine", "20\u00b0"], 15), False)
-        check("the fake's colours are dark", gfx.light(), False)
         check("text that ends at a pixel", gfx.right("abc", 100, 0), 82)
         del fake.calls[:]
         gfx.end()
@@ -50,6 +49,23 @@ def test_gfx_text_and_mode():
         check("no drawing after end()", fake.calls, [])
 
     with_display(body)
+
+
+def test_light_colours():
+    # the palette is the test's: on the device the real one is the user's theme
+    real = sys.modules.get("picocalcdisplay")
+    lut = bytearray(32)
+    sys.modules["picocalcdisplay"] = type("Display", (), {"getLUTview": lambda self: lut})()
+    try:
+        lut[0] = 0xFF
+        check("dark on light", gfx.light(), True)
+        lut[0], lut[30] = 0, 0xFF
+        check("light on dark", gfx.light(), False)
+    finally:
+        if real is None:
+            del sys.modules["picocalcdisplay"]
+        else:
+            sys.modules["picocalcdisplay"] = real
 
 
 def test_header_and_footer():
@@ -89,6 +105,11 @@ def test_list_row():
         del fake.calls[:]
         gfx.scroll_mark(0, 10, 10)
         check("no scroll mark when all fits", fake.calls, [])
+        gfx.scroll_mark(0, 10, 20)
+        mark = min(c[1] for c in fake.calls)
+        del fake.calls[:]
+        gfx.list_row(29, "x", "hint", "1", True)
+        check("a row drawn again leaves the scroll mark", max(c[1] + c[3] for c in fake.calls if c[0] == "fill_rect") <= mark, True)
 
     with_display(body)
 
@@ -502,6 +523,34 @@ def test_console_backspace_and_edge():
         write(b"\x1b[3;1H\x1b[41m" + b"z" * gfx._WIDE + b"\x1b[0m")
         bars = [c for c in fake.calls if c[0] == "fill_rect" and c[5] == 1]
         check("a coloured run spans the screen", (bars[-1][1], bars[-1][3]), (0, 320))
+        # the same with the screen's bytes there, where ASCII goes to row6()
+        gfx._RAW[0] = memoryview(bytearray(320 * 160))
+        try:
+            del fake.calls[:]
+            write(b"\x1b[3;1H\x1b[41m" + b"z" * pu.CON_COLS + b"\x1b[0m")
+        finally:
+            gfx._RAW[0] = None
+        bars = [c[1:5] for c in fake.calls if c[0] == "fill_rect" and c[5] == 1]
+        end = X + pu.CON_COLS * 6
+        check("its edges too", bars, [(0, row_y(3), X, 12), (end, row_y(3), 320 - end, 12)])
+
+    _console(body)
+
+
+def test_pager_gives_the_keys_back():
+    def body(fake, write):
+        real = pu.read_key
+        try:
+            for key in ("enter", "q"):
+                pu.read_key = lambda timeout_ms=None: key
+                pu.screen_header("App")
+                pu.footer((("Enter", "result"), ("q", "back")))
+                del fake.calls[:]
+                pu.paged_lines(["line"] * 5, 2)
+                drawn = [c[1] for c in fake.calls if c[0] == "text"]
+                check("the pager's keys, then the app's", (b"more" in drawn, drawn[-3:]), (True, [b"result", b"q", b"back"]))
+        finally:
+            pu.read_key = real
 
     _console(body)
 

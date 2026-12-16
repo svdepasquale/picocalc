@@ -468,7 +468,8 @@ def frame(x, y, w, h, color, inside=BLACK):
 
 
 def meter(x, y, w, fraction, color=BCYAN, h=6, back=GREY):
-    """A level bar: fraction (0-1) of w filled."""
+    """A level bar: fraction (0-1) of w filled. Over a fuller one, clear its
+    place first: the empty part is only a line."""
     fraction = 0 if fraction < 0 else 1 if fraction > 1 else fraction
     full = int(w * fraction + 0.5)
     fb = _FB[0]
@@ -580,7 +581,7 @@ def list_row(y, label, hint="", number="", selected=False, mark=None, wide=WIDTH
     """One row of a list: number, icon (mark: a 12x12 icon and its colour),
     label, then the hint right-aligned: text, or a value drawn as a slider
     ("bar", 0-1, text) or a switch ("switch", on, text)."""
-    fill_rect(0, y, wide, LIST_ROW, BLACK)
+    fill_rect(0, y, wide - 2, LIST_ROW, BLACK)  # the last two are scroll_mark()'s
     if selected:
         card(4, y, wide - 8, LIST_ROW, BCYAN)
     fg = BLACK if selected else WHITE
@@ -704,6 +705,7 @@ class Console:
         self.saved = (1, 1)
         self.carry = b""
         self.cursor = True  # shown while input waits (?25l hides it)
+        self.keys = None  # the footer's rows
         self.beam = None  # (x, y, colour under it) while the cursor is drawn
 
     def clear(self):
@@ -752,6 +754,7 @@ class Console:
         if self.beam is not None:
             self._beam_off(_FB[0])
         self.bottom = (footer(rows) - _Y0) // CON_ROW_H
+        self.keys = rows
         return True
 
     def _goto(self, row):
@@ -840,7 +843,7 @@ class Console:
                         _row6(raw, data if m == n else data[i:j], _FONT6, q)
                         if col == 1:
                             fb.fill_rect(0, self.y, _X0, CON_ROW_H, bg)
-                        if bg != BLACK and col + m > _WIDE and col + m <= CON_COLS:
+                        if bg != BLACK and col + m > _WIDE:
                             x += m * CHAR_W
                             fb.fill_rect(x, self.y, WIDTH - x, CON_ROW_H, bg)
                     self.col = col + m
@@ -967,8 +970,7 @@ class Console:
         # A run on the current row from the current column. From column 1 it
         # also paints the left edge; a coloured run out to the apps' width
         # paints to the right edge (title and highlight bars span the
-        # screen). A black one stops at its last cell: a typed character in
-        # column 53 must survive the space that erases column 52.
+        # screen). A black one stops at its last cell.
         col = self.col
         n = len(codes)
         x = col * CHAR_W - CHAR_W + _X0

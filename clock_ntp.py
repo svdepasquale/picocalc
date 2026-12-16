@@ -339,7 +339,7 @@ def screen():
     gfx.right("running" if _timer_start is not None else "t starts it", 306, 218, GREY)
     _draw_watch(gfx)
     shown = minute = None
-    offset = 0
+    offset = bar = 0
     while True:
         now = int(time.time())
         if now != shown:
@@ -365,6 +365,9 @@ def screen():
                 _fact(gfx, 216, "left today", "{}h {:02d}m".format(*left))
             second = now % 60
             gfx.digits("{:02d}".format(second), 222, 63, BCYAN)
+            if second < bar:  # meter() does not clear what it filled before
+                gfx.fill_rect(54, 118, 212, 6, BLACK)
+            bar = second
             gfx.meter(54, 118, 212, second / 59, BCYAN, 6)
         if _timer_start is not None:
             _draw_watch(gfx)

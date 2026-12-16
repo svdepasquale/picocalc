@@ -143,6 +143,18 @@ def test_clock():
         finally:
             unswap(gfx, saved_digits)
         check("the stopwatch past an hour", drawn, ["1:45:07"])
+        # a new minute: the seconds' bar starts from an empty place
+        seconds = [1765868399, 1765868400]
+        fills = []
+        fake_time = type("Time", (), {"time": lambda self: seconds.pop(0) if len(seconds) > 1 else seconds[0], "gmtime": lambda self, t: pu.time.gmtime(t)})()
+        saved_fill = swap(gfx, {"fill_rect": lambda *a: fills.append(a)})
+        saved_time = swap(c, {"time": fake_time})
+        try:
+            screen("clock, a new minute", c.screen, c, (None, "q"))
+        finally:
+            unswap(c, saved_time)
+            unswap(gfx, saved_fill)
+        check("the full bar is cleared", (54, 118, 212, 6, pu.BLACK) in fills, True)
         for secs in (5, 3599, 99 * 3600 + 59):
             screen("countdown {}".format(secs), lambda: check("q stops it", c.countdown(secs), False), c, (None, "q"))
     finally:
@@ -259,6 +271,81 @@ def test_games_and_notes():
         check("d deletes one, c clears the done, an empty list is fine", data, [])
     finally:
         unswap(notes, saved)
+
+
+def test_note_messages_stay():
+    # the list is drawn over what an action printed: a failure, or a cut, waits
+    import notes
+
+    def run(lines, saves, *pressed):
+        left = list(pressed) + [("q", None)]
+        waits = []
+        stubs = {
+            "_NOTES": [{"t": "a", "b": "a", "done": True}],
+            "_save_notes": lambda n: saves,
+            "_confirm": lambda q, d="": True,
+            "_pick": lambda title, labels, hints, footer, pos, marks: left.pop(0),
+            "_wait_key": lambda: waits.append(1),
+            "add_lines": lambda: notes.add(lines),
+        }
+        saved = swap(notes, stubs)
+        try:
+            notes.screen()
+        finally:
+            unswap(notes, saved)
+        return len(waits)
+
+    check("a short note goes on", run("short", True, ("a", 0)), 0)
+    check("a cut one waits", run("x" * 900, True, ("a", 0)), 1)
+    check("so does one not saved", run("short", False, ("a", 0)), 1)
+    check("x, d and c when they fail", run("", False, ("x", 0), ("d", 0), ("c", 0)), 3)
+    check("and not when they work", run("", True, ("x", 0), ("x", 0), ("c", 0)), 0)
+
+
+def test_menu_screens():
+    import menu
+
+    class News:
+        def has_digests(self):
+            return False
+
+    saved = swap(menu, {"_load": lambda name: News()})
+    try:
+        texts = words(screen("news", menu._news, menu, ("q",)))
+        check("News shows all its keys", [k for k in (b"feeds", b"Miniflux", b"last", b"mark read", b"back") if k not in texts], [])
+    finally:
+        unswap(menu, saved)
+
+    class Clock:
+        def __init__(self):
+            self.said = []
+
+        def __getattr__(self, name):
+            return lambda *a: self.said.append((name,) + a)
+
+    # the zone: only a chosen row changes it
+    for pressed, want in (
+        (("q",), []),
+        (("esc",), []),
+        (("w", "left"), []),
+        (("2", "x"), [("set_utc_offset", 0), ("set_dst", True)]),
+        (("down", "down", "enter", "x"), [("set_utc_offset", 0), ("set_dst", False)]),
+    ):
+        clock = Clock()
+        screen("time zone {}".format(pressed), lambda: menu._set_zone(clock), None, pressed)
+        check("what {} sets".format(pressed), clock.said, want)
+
+    # Clock without the framebuffer: printed, and every turn reads a key
+    if pu.drawn() is None:
+        clock = Clock()
+        asked = []
+        left = ["t", "l", None]
+        saved = swap(menu, {"_load": lambda name: clock, "_choose": lambda title, body, keys: (asked.append(title), left.pop(0))[1], "_wait_key": lambda: asked.append("wait")})
+        try:
+            menu._clock()
+        finally:
+            unswap(menu, saved)
+        check("a printed clock reads keys", (asked, clock.said), (["Clock", "wait", "Clock", "Clock"], [("timer_toggle",), ("live",)]))
 
 
 def test_settings_and_boxes():

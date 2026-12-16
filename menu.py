@@ -5,11 +5,11 @@ import sys
 
 import gfx
 import icons
-from pico_utils import clean as _clean, clock_synced as _clock_synced, footer as _footer
+from pico_utils import clean as _clean, clock_synced as _clock_synced, drawn as _drawn, footer as _footer
 from pico_utils import ensure_screen as _ensure_screen
 from pico_utils import load_json as _load_json, local_time as _local_time
-from pico_utils import pick as _pick, read_key as _read_key, read_line as _read_line
-from pico_utils import screen_header as _screen_header
+from pico_utils import read_key as _read_key, read_line as _read_line
+from pico_utils import screen_header as _screen_header, select_list as _select_list
 from pico_utils import wait_key as _wait_key, wifi_connected as _wifi_connected
 from pico_utils import refresh_status as _refresh_status, status_version as _status_version
 from pico_utils import HostTakeover as _HostTakeover, wrap_text as _wrap_text
@@ -131,7 +131,7 @@ def _news():
         key = _choose(
             "News",
             None,
-            (("f", "feeds"), ("m", "Miniflux"), ("v", "last list"), ("d", "mark read")),
+            (("f", "feeds"), ("m", "Miniflux"), ("v", "last"), ("d", "mark read")),
         )
         if key is None:
             return
@@ -191,20 +191,21 @@ def _synth():
 
 
 def _set_zone(c):
-    zone = _pick("Time zone", ("Italy, central Europe", "UK, Ireland, Portugal", "UTC", "Another offset"))[1]
-    zone = "" if zone is None else str(zone + 1)
+    zone = _select_list("Time zone", ("Italy, central Europe", "UK, Ireland, Portugal", "UTC", "Another offset"))
+    if zone is None:
+        return
     _screen_header("Time zone")
     print("")
-    if zone == "1":
+    if zone == 0:
         c.set_utc_offset(1)
         c.set_dst(True)
-    elif zone == "2":
+    elif zone == 1:
         c.set_utc_offset(0)
         c.set_dst(True)
-    elif zone == "3":
+    elif zone == 2:
         c.set_utc_offset(0)
         c.set_dst(False)
-    elif zone == "4":
+    else:
         offset = _read_line("UTC offset in winter, then Enter: ")
         if offset:
             c.set_utc_offset(offset)
@@ -216,11 +217,20 @@ def _set_zone(c):
 def _clock():
     c = _load("clock_ntp")
     while True:
-        key = c.screen()
-        if key in _BACK:
+        drawn = _drawn() is not None
+        if drawn:
+            key = c.screen()
+        else:  # without the framebuffer: the date and the keys, printed
+            keys = (("l", "live"), ("t", "timer"), ("s", "sync"), ("c", "countdown"), ("z", "zone"))
+            key = _choose("Clock", c.date, keys)
+        if key is None or key in _BACK:
             return
         if key == "t":
-            c.timer_toggle()  # its words are under the screen drawn next
+            c.timer_toggle()
+            if not drawn:  # the drawn screen shows the stopwatch itself
+                _wait_key()
+        elif key == "l" and not drawn:
+            c.live()
         elif key == "s":
             _screen_header("Clock")
             print("")

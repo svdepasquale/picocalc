@@ -593,7 +593,9 @@ def saved_screen():
         key, pos = _pu.pick("Saved networks", [_clean(name) for name in names], None, keys, pos or 0)
         if key == "d" and pos is not None:
             if _pu.confirm("Forget this network?", _clean(names[pos])):
-                forget(names[pos])
+                # by place: a name of digits only would be read as one
+                if not forget(pos + 1):
+                    _pu.wait_key()
         elif key in ("q", "Q", "esc", "eof", "left"):
             return
 

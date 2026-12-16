@@ -227,6 +227,18 @@ def test_wifi_saved_forget():
         wifi_manager.save_credentials({"12345678": "p", "b": "p", "c": "p"})
         check("a name of digits", (wifi_manager.forget("12345678"), wifi_manager.saved()), (True, ["b", "c"]))
         check("a number still picks by place", (wifi_manager.forget("2"), wifi_manager.saved()), (True, ["b"]))
+        # the list forgets the row it asked about, also with a number for a name
+        wifi_manager.save_credentials({"2": "p", "Home": "p"})
+        left = [("d", 0), ("q", 0)]
+        asked = []
+        real = (pu.pick, pu.confirm)
+        pu.pick = lambda *a: left.pop(0)
+        pu.confirm = lambda question, detail="": asked.append(detail) or True
+        try:
+            wifi_manager.saved_screen()
+        finally:
+            pu.pick, pu.confirm = real
+        check("the network confirmed is the one forgotten", (asked, wifi_manager.saved()), (["2"], ["Home"]))
     finally:
         wifi_manager.CREDENTIALS_FILE = saved
         rm_tmp(TMP)

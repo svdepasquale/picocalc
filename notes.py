@@ -296,12 +296,16 @@ def _read(pos):
 
 
 def _act(key, pos):
-    # x and d, on the list or on an open note
+    # x and d, on the list or on an open note; a failure waits for a key, as
+    # the list is drawn over it
     note = _NOTES[pos]
+    ok = True
     if key == "x":
-        (undone if note.get("done") else done)(pos + 1)
+        ok = (undone if note.get("done") else done)(pos + 1)
     elif key == "d" and _confirm("Delete this note?", _clip(note.get("t", "?"), 40)):
-        rm(pos + 1)
+        ok = rm(pos + 1)
+    if not ok:
+        _wait_key()
 
 
 def screen():
@@ -323,12 +327,13 @@ def screen():
         if key == "a":
             _screen_header("New note")
             print("")
-            if not add_lines():
+            # what went wrong, or that a long note was cut, stays to be read
+            if not add_lines() or len(notes[-1]["b"]) >= MAX_NOTE_CHARS:
                 _wait_key()
             pos = len(notes) - 1
         elif key == "c":
-            if _confirm("Clear the notes that are done?"):
-                clear_done()
+            if _confirm("Clear the notes that are done?") and not clear_done():
+                _wait_key()
         elif pos is not None:
             if key in ("enter", "right"):
                 key = _read(pos)

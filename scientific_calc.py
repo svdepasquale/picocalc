@@ -97,10 +97,13 @@ def _prepare_expr(expr):
 
 
 def _print_result(expr, result):
-    if _drawn() is not None:
-        _headline("= " + _format_result(result), 2, BGREEN)
-    else:
-        print("=", _format_result(result))
+    text = "= " + _format_result(result)
+    if _drawn() is None:
+        print(text)
+    elif len(text) <= 38:  # a line of the 8x16 font
+        _headline(text, 1, BGREEN)
+    else:  # whole on a 6x12 one: cut, 2^1000 lost its exponent
+        print(_paint(text, BGREEN))
     _store(expr, result)
 
 

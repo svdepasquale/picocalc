@@ -682,6 +682,8 @@ def paged_lines(lines, page_lines=PAGE_LINES):
 
     count = 0
     total = len(lines)
+    con = _CONSOLE[0]
+    keys = con.keys if con is not None and total > page_lines else None
     for index, line in enumerate(lines):
         print(line)
         count += 1
@@ -690,6 +692,8 @@ def paged_lines(lines, page_lines=PAGE_LINES):
                 print("(stopped)")
                 break
             count = 0
+    if keys is not None:
+        con.footer(keys)  # the app's, where the pager's were
     return total
 
 
