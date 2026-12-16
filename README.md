@@ -23,12 +23,16 @@ Wi-Fi + AI + RSS/Miniflux + Homelab + Home (Hue, Sonos) + Clock + Calendar + Not
 
 <p>
 <img src="docs/screens/launcher.png" width="24%" alt="The launcher">
+<img src="docs/screens/homelab.png" width="24%" alt="Homelab, with made-up figures">
+<img src="docs/screens/home.png" width="24%" alt="Home: the lights and the speaker">
 <img src="docs/screens/weather.png" width="24%" alt="Weather">
 <img src="docs/screens/clock.png" width="24%" alt="Clock">
 <img src="docs/screens/calendar.png" width="24%" alt="Calendar">
 <img src="docs/screens/music.png" width="24%" alt="Music">
 <img src="docs/screens/piano.png" width="24%" alt="Synth piano">
+<img src="docs/screens/reader.png" width="24%" alt="The reader">
 <img src="docs/screens/settings.png" width="24%" alt="Settings">
+<img src="docs/screens/speed.png" width="24%" alt="The speed's dial">
 <img src="docs/screens/games.png" width="24%" alt="Games">
 <img src="docs/screens/tetris.png" width="24%" alt="Tetris">
 <img src="docs/screens/space.png" width="24%" alt="Space Raid">
