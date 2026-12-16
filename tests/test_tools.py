@@ -238,6 +238,28 @@ def test_app_discover_and_run():
         rm_tree(folder)
 
 
+def test_app_new():
+    import apps
+
+    folder = HERE + "/_tmp_apps"
+    rm_tree(folder)
+    saved = swap(apps, {"APP_DIRS": (HERE + "/_tmp_none/apps", folder)})
+    try:
+        check("file names", [apps.file_name(n) for n in ("My App 2", "../x", "\u00e0", "")], ["my_app_2.py", "___x.py", None, None])
+        path = apps.new('My "App" {0}')
+        check("made, with its folder", path, folder + "/my_app_0.py")
+        check("the list knows it", [app[0] for app in apps.discover((folder,))], ["My App 0"])
+        with open(path) as f:
+            compile(f.read(), path, "exec")
+        check("never over another", apps.new("my app 0"), None)
+        write_file(folder + "/Hello.py", "mine")
+        check("nor one in capitals: the card takes them as one", apps.new("hello"), None)
+        check("a name with nothing in it", apps.new("!!"), None)
+    finally:
+        unswap(apps, saved)
+        rm_tree(folder)
+
+
 def test_app_error_printed_clean():
     # an app's traceback names its file and carries its message: both are
     # text from the SD card, so no escape reaches the screen
@@ -339,9 +361,6 @@ def test_files_browse_from_a_bad_path_ends():
         check("climbs to / and ends", (got, calls[0] < 20), (None, True))
     finally:
         unswap(files, saved)
-    line = "".join(chr(65 + i % 26) for i in range(1000))
-    lines = files.text_lines(line, 52)
-    check("a long line cut whole", ("".join(lines), [len(l) for l in lines[:-1]] == [52] * 19, len(lines[-1])), (line, True, 12))
 
 
 def test_files_paths_and_listing():
@@ -419,81 +438,69 @@ def test_files_text():
     check("nul is binary", files.is_binary(b"ab\x00cd"), True)
     check("control bytes", files.is_binary(bytes(range(1, 9)) * 4), True)
     check("empty", files.is_binary(b""), False)
-    check("cut character dropped", files.decode("caffè".encode()[:-1]), "caff")
-    check("bad byte", files.decode(b"a\xffb\xfe"), "a?b?")
-    check("whole multi-byte kept", files.decode("è".encode()), "è")
-    latin = b"caff\xe8 latte\n" * 200  # small: the suite also runs on the device
-    check("latin-1 as ?", files.decode(latin), "caff? latte\n" * 200)
-    check(
-        "hard wrap keeps indent",
-        files.text_lines("    abcdef\n\n\tx\x1by\n", width=6),
-        ["    ab", "cdef", "", "    x?", "y"],
-    )
-    check("crlf", files.text_lines("a\r\nb"), ["a", "b"])
-    check("every control byte as ?", files.text_lines("a\x0eb\x0f\x05\x7fc"), ["a?b???c"])
-
-
-class ReadSpy:
-    # The file files.view() opens, its reads recorded.
-    def __init__(self, f, sizes):
-        self.f = f
-        self.sizes = sizes
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.f.close()
-
-    def read(self, n=-1):
-        self.sizes.append(n)
-        return self.f.read(n)
-
-    def seek(self, pos):
-        return self.f.seek(pos)
 
 
 def test_files_view():
     import files
+    import reader
 
     folder = HERE + "/_tmp_files"
     rm_tree(folder)
     os.mkdir(folder)
     shown = []
-    reads = []
-    saved = (files.pager, files.decode)
+
+    def show(path, title, words):
+        if title == "big.txt":
+            raise MemoryError
+        shown.append((title, words))
+
+    saved = swap(reader, {"show_file": show})
+    saved_files = swap(files, {"print": lambda *args, **kw: None})
     try:
-        files.pager = lambda title, lines: shown.append(lines)
-        files.open = lambda path, mode="r": ReadSpy(open(path, mode), reads)
-        text = "".join("line {}\n".format(i) for i in range(200))  # past the 512-byte sample
-        write_file(folder + "/t.txt", text)
-        check("text shown", files.view(folder + "/t.txt"), True)
-        check("all of it, from the start", shown, [files.text_lines(text)])
-        check("the sample, then the text", reads, [512, files.VIEW_MAX])
+        for name in ("t.txt", "README.MD", "a.py", "big.txt"):
+            write_file(folder + "/" + name, "text\n")
+        check("a text, at words", files.view(folder + "/t.txt"), True)
+        files.view(folder + "/README.MD")
+        files.view(folder + "/a.py")
+        check("code cut at the width", shown, [("t.txt", True), ("README.MD", True), ("a.py", False)])
         with open(folder + "/b.bin", "wb") as f:
             f.write(b"\x00" * 600 + b"text")
-        del reads[:]
         keys_from(b" ")
-        check("binary not shown", (files.view(folder + "/b.bin"), len(shown)), (False, 1))
-        check("binary: only the sample read", reads, [512])
-        with open(folder + "/l.txt", "wb") as f:
-            f.write(b"caff\xe8 latte\n" * 100)
-        files.view(folder + "/l.txt")
-        check("latin-1 shown", shown[-1][:2], ["caff? latte", "caff? latte"])
-
-        def no_memory(data):
-            raise MemoryError
-
-        files.decode = no_memory
+        check("binary not shown", (files.view(folder + "/b.bin"), len(shown)), (False, 3))
         keys_from(b" ")
-        check("out of memory stays in Files", (files.view(folder + "/t.txt"), len(shown)), (False, 2))
+        check("out of memory stays in Files", files.view(folder + "/big.txt"), False)
+        keys_from(b" ")
+        check("gone", files.view(folder + "/none.txt"), False)
     finally:
         pu._key_byte = REAL_KEY_BYTE
-        files.pager, files.decode = saved
-        if hasattr(files, "open"):
-            del files.open
+        unswap(files, saved_files)
+        unswap(reader, saved)
         rm_tree(folder)
 
+
+def test_files_flash_root():
+    # the toolkit's own files are one row; the card comes first
+    import files
+
+    root = [("lib", True, 0), ("sd", True, 0), ("ai_config.json", False, 90), ("menu.mpy", False, 900)]
+    picks = []
+
+    def pick(title, labels, hints, footer, pos, marks):
+        picks.append((title, labels, hints[-1] if hints else ""))
+        key, label = script.pop(0)
+        return key, labels.index(label) if label else pos if labels else None
+
+    saved = swap(files, {"entries": lambda folder: root if folder == "/" else [("music", True, 0)], "_pick": pick, "_has_card": lambda: True, "_clear_screen": lambda: None, "view": lambda path: picks.append(path)})
+    try:
+        script = [("left", None), ("enter", "System files"), ("enter", "menu.mpy"), ("left", None), ("q", None)]
+        files.browse()
+    finally:
+        unswap(files, saved)
+    check("the card first", picks[0][0], "/sd")
+    check("then the flash, its files in one row", picks[1], ("PicoCalc", ["lib/", "sd/", "System files"], "2 files"))
+    check("which opens them", picks[2][:2], ("System files", ["ai_config.json", "menu.mpy"]))
+    check("as files of the root", picks[3], "/menu.mpy")
+    check("and goes back", picks[5][0], "PicoCalc")
 
 
 def test_files_system_files_and_names():

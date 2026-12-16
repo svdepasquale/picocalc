@@ -329,7 +329,8 @@ def test_menu_imports():
 
     check("menu apps", len(menu._APPS), 16)
     check("one key each", len(menu._KEY_INDEX), len(menu._APPS))
-    check("new keys", [menu._KEY_INDEX[k] for k in ("0", "m", "a", "g", "c", "t", "o")], [9, 10, 11, 12, 13, 14, 15])
+    check("new keys", [menu._KEY_INDEX[k] for k in ("1", "0", "m", "a", "g", "c", "h", "o")], [0, 9, 10, 11, 12, 13, 14, 15])
+    check("Wi-Fi and Transfer keep a key", [k in menu._KEY_INDEX for k in menu._SHORTCUTS], [False, False])
     check("every app described", sorted(menu._ABOUT), sorted(app[0] for app in menu._APPS))
     long = [k for k, about in menu._ABOUT.items() if len(menu._wrap_text(about, menu._TEXT_COLS)) > menu._PANEL_TEXT]
     check("every description fits its panel", long, [])
@@ -371,6 +372,29 @@ def test_menu_unload_spares_background_work():
         unswap(menu, saved)
         for name in names:
             sys.modules.pop(name, None)
+
+
+def test_menu_unloads_the_users_last():
+    import menu
+
+    class Mod:
+        def __init__(self, held):
+            self.busy = lambda: held
+
+    names = ("_t_chat", "_t_idle")
+    got = []
+    for after in (200000, 90000):  # free once the idle one is gone
+        free = [100000, after, after]
+        sys.modules.update({"_t_chat": Mod(True), "_t_idle": Mod(False)})
+        saved = swap(menu, {"_APP_MODULES": names, "_mem_free": lambda: free.pop(0)})
+        try:
+            menu._load("sys")
+            got.append([n in sys.modules for n in names])
+        finally:
+            unswap(menu, saved)
+            for name in names:
+                sys.modules.pop(name, None)
+    check("a chat stays unless it must go", got, [[True, False], [False, False]])
 
 
 def test_go_run_or_imported():

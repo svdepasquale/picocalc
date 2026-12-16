@@ -1,7 +1,9 @@
-"""Settings: the colours, the screen and keyboard lights, when the screen dims and goes
-off, Wi-Fi at start and in standby, and switching the PicoCalc off. Values
-live in settings.json (pico_utils.settings()); the launcher applies the
-lights at start, since the keyboard MCU forgets them at power-off."""
+"""Settings: Wi-Fi, the colours, the screen and keyboard lights, the speed,
+when the screen dims and goes off, and switching the PicoCalc off. Values live
+in settings.json (pico_utils.settings()); the launcher applies the lights and
+the speed at start: the keyboard MCU and the processor forget them."""
+
+import math
 
 from pico_utils import backlight as _backlight, keyboard_light as _keyboard_light
 from pico_utils import battery as _battery
@@ -9,20 +11,25 @@ from pico_utils import paint as _paint, pick as _pick, power_off as _power_off
 from pico_utils import screen_header as _screen_header
 from pico_utils import screen_off as _screen_off, set_setting as _set_setting
 from pico_utils import settings as _settings, wait_key as _wait_key
-from pico_utils import confirm as _confirm
-from pico_utils import BRED, GREY
+from pico_utils import clean as _clean, confirm as _confirm, drawn as _drawn, footer as _footer
+from pico_utils import notice as _notice, read_key as _read_key
+from pico_utils import BGREEN, BLACK, BLUE, BRED, BWHITE, BYELLOW, GREY, WHITE
+import speed
 import themes
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.3"
 _QUIT = ("q", "Q", "esc", "eof")
 DIM_CHOICES = (15, 30, 60, 120, 300, 0)  # seconds, 0 (never) last
 SLEEP_CHOICES = (60, 120, 300, 600, 1800, 0)
 POWER_OFF_DELAY_S = 6  # the keyboard MCU's minimum
+PICTURE_MS = 15000  # the faster screen goes back by itself without a y
 _ROWS = (
+    ("Wi-Fi", "wifi"),
     ("Colours", "theme"),
     ("Screen brightness", "light"),
     ("Keyboard light", "keys"),
+    ("Speed", "mhz"),
     ("Dim after", "dim_s"),
     ("Screen off after", "sleep_s"),
     ("Wi-Fi at start", "autoconnect"),
@@ -61,13 +68,29 @@ def step(choices, value, direction, wrap=False):
     return choices[max(0, min(len(choices) - 1, i))]
 
 
+def _network():
+    try:
+        import network
+
+        w = network.WLAN(network.STA_IF)
+        return _clean(w.config("ssid")) if w.isconnected() else "off"
+    except Exception:
+        return ""
+
+
 def _hints(state):
     current = _settings()
     light, keys = state
+    mhz = current["mhz"]
+    words = "{} MHz".format(mhz)
+    if mhz == speed.DEFAULT:
+        words = "standard, " + words
     return [
+        _network(),
         ("swatch", None, current["theme"]),
         ("bar", light / 15, "{} of 15".format(light)) if light else "n/a",
         ("bar", keys / 7, "{} of 7".format(keys) if keys else "off") if keys is not None else "n/a",
+        ("bar", (mhz - 140) / 60, words),
         duration(current["dim_s"]),
         duration(current["sleep_s"]),
         ("switch", current["autoconnect"], "on" if current["autoconnect"] else "off"),
@@ -98,7 +121,103 @@ def _change(name, state, direction, wrap):
         _set_setting(name, step(SLEEP_CHOICES, current[name], direction, wrap))
     elif name in ("autoconnect", "wifi_sleep"):
         _set_setting(name, not current[name])
+    elif name == "mhz":
+        if current["fast_screen"]:
+            speed_screen()  # it asks about the picture once, when left
+        else:
+            _set_speed(step(speed.MHZ, current[name], direction, wrap), False)
     return light, keys
+
+
+def _set_speed(mhz, fast, seen=0):
+    # True when a question was drawn over the screen. A panel faster than at
+    # `seen` MHz, where someone said that it is clean, is kept only once they
+    # say it again, and saved only then: the next start would have it too.
+    if not speed.apply(mhz, fast):
+        _notice("Stop the music first", "Its pace goes by the processor")
+        return True
+    asked = fast and mhz > seen
+    if asked and not _confirm("Is the picture clean?", "y keeps it", PICTURE_MS):
+        fast = False
+        speed.apply(mhz, False)
+    _set_setting("fast_screen", fast)
+    _set_setting("mhz", mhz)
+    return asked
+
+
+# The speed's dial: blocks along three quarters of a circle, lit up to it.
+_DIAL = (160, 142, 92)  # centre and radius
+_BLOCKS = 41
+
+
+def _around(part, radius):
+    # where `part` (0-1) of the dial's turn is
+    angle = (225 - 270 * part) * math.pi / 180
+    return int(_DIAL[0] + radius * math.cos(angle) + 0.5), int(_DIAL[1] - radius * math.sin(angle) + 0.5)
+
+
+def _draw_dial(gfx, mhz, fast, whole):
+    low, high = speed.MHZ[0], speed.MHZ[-1]
+    now = (mhz - low) / (high - low)
+    if whole:
+        gfx.card(6, 30, 308, 266)
+        for step_mhz in speed.MHZ:
+            x, y = _around((step_mhz - low) / (high - low), _DIAL[2] + 20)
+            gfx.center(str(step_mhz), y - 6, GREY, x - 12, 24)
+    for i in range(_BLOCKS):
+        part = i / (_BLOCKS - 1)
+        x, y = _around(part, _DIAL[2])
+        color = BLACK if part > now + 0.001 else BGREEN if part < 0.5 else BYELLOW if part < 0.85 else BRED
+        gfx.fill_rect(x - 4, y - 4, 8, 8, color)
+    gfx.fill_rect(104, 106, 112, 88, BLUE)
+    gfx.digits(str(mhz), 112, 104, BWHITE, True, BLUE)
+    gfx.center("MHz", 168, GREY)
+    words = "the standard speed" if mhz == low else "{}% over the standard {}".format((mhz - low) * 100 // low, low)
+    gfx.fill_rect(40, 226, 240, 60, BLUE)
+    gfx.center(words, 228, WHITE)
+    gfx.text("Screen refreshed twice as fast", 48, 256, WHITE if fast else GREY)
+    gfx.switch(248, 256, fast, BLUE)
+
+
+def speed_screen():
+    """The processor's speed on a dial, and the screen's refresh."""
+    gfx = _drawn()
+    whole = True
+    # The fast screen rests while the dial turns: one question at the end,
+    # not one at each speed.
+    fast = _settings()["fast_screen"]
+    seen = _settings()["mhz"] if fast else 0
+    while True:
+        mhz = _settings()["mhz"]
+        if whole:
+            _screen_header("Speed")
+            _footer((("\u2190\u2192", "turn"), ("s", "standard"), ("f", "fast screen"), ("q", "back")))
+        if gfx is None:
+            print("{} MHz, fast screen {}".format(mhz, "on" if fast else "off"))
+        else:
+            _draw_dial(gfx, mhz, fast, whole)
+        whole = False
+        key = _read_key()
+        if key in _QUIT or key == "enter":
+            if fast and not _settings()["fast_screen"]:
+                _set_speed(mhz, True, seen)
+            return
+        if key in ("left", "right", "up", "down", "-", "+", "="):
+            new = step(speed.MHZ, mhz, 1 if key in ("right", "up", "+", "=") else -1, False)
+            whole = new != mhz and _set_speed(new, False)
+        elif key == "s":
+            whole = _set_speed(speed.DEFAULT, False)
+            fast = False
+        elif key == "f":
+            whole = _set_speed(mhz, not fast)
+            fast = _settings()["fast_screen"]
+            seen = mhz if fast else 0
+
+
+def _wifi():
+    import wifi_manager
+
+    wifi_manager.screen()
 
 
 # ── switching off ───────────────────────────────
@@ -205,6 +324,12 @@ def show():
                 continue
             if name == "power":
                 switch_off()
+                continue
+            if name == "wifi":
+                _wifi()
+                continue
+            if name == "mhz":
+                speed_screen()
                 continue
             state = _change(name, state, 1, True)
         elif key in ("left", "right"):

@@ -186,7 +186,7 @@ def test_weather_offline_once():
         check("forecast offline", weather.forecast(3), None)
 
     _with_weather(run)
-    check("one No WiFi", len(checks), 1)
+    check("one No Wi-Fi", len(checks), 1)
 
 
 def test_weather_set_city_italian():
@@ -230,6 +230,8 @@ def test_wifi_saved_forget():
         # the list forgets the row it asked about, also with a number for a name
         wifi_manager.save_credentials({"2": "p", "Home": "p"})
         left = [("d", 0), ("q", 0)]
+        status = wifi_manager.get_connection_status
+        wifi_manager.get_connection_status = lambda: {"ssid": "Home"}
         asked = []
         real = (pu.pick, pu.confirm)
         pu.pick = lambda *a: left.pop(0)
@@ -238,6 +240,7 @@ def test_wifi_saved_forget():
             wifi_manager.saved_screen()
         finally:
             pu.pick, pu.confirm = real
+            wifi_manager.get_connection_status = status
         check("the network confirmed is the one forgotten", (asked, wifi_manager.saved()), (["2"], ["Home"]))
         check("one no longer saved is not found", (wifi_manager._forget("2"), wifi_manager.saved()), (False, ["Home"]))
     finally:
@@ -477,7 +480,7 @@ def _fails(got):
 
 
 def test_wifi_says_why():
-    # the link status in words, on the WiFi screen and for each failure;
+    # the link status in words, on the Wi-Fi screen and for each failure;
     # names whole (32 bytes fit the 52 columns)
     name = "x" * 32
     wlan = FakeWlan([_scan_item(b"home", -50), _scan_item(name.encode(), -60)], reach={"home": -3, name: -2})
@@ -490,7 +493,7 @@ def test_wifi_says_why():
     got = _with_wifi(wlan, run)
     check("reasons", _fails(got), ["Fail: wrong password", "Fail: network not found"])
     check("name whole", "Try: " + name in got["out"], True)
-    check("status screen", "WiFi: network not found" in got["out"], True)
+    check("status screen", "Wi-Fi: network not found" in got["out"], True)
 
     slow = FakeWlan([_scan_item(b"home", -50)])  # never gets past joining
     got = _with_wifi(slow, lambda: wifi_manager.connect_saved_networks(slow, {"home": "p1"}))
@@ -509,7 +512,7 @@ def test_wifi_says_why():
 
     joined = FakeWlan(reach={"home": 3})
     got = _with_wifi(joined, up)
-    check("connected screen", got["out"], ["WiFi: connected", "SSID: home", "IP: 10.0.0.7"])
+    check("connected screen", got["out"], ["Wi-Fi: connected", "SSID: home", "IP: 10.0.0.7"])
 
 
 class LateWlan(FakeWlan):
@@ -626,7 +629,7 @@ def test_weather_screen_stray_key():
 
 
 def test_wifi_names_with_controls_left_out():
-    check("ESC name", wifi_manager._decode_ssid(b"Free\x1b[40;1HWiFi"), "")
+    check("ESC name", wifi_manager._decode_ssid(b"Free\x1b[40;1HWi-Fi"), "")
     check("normal name", wifi_manager._decode_ssid(b"Casa 5G"), "Casa 5G")
 
 run(globals())

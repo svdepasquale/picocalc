@@ -19,7 +19,7 @@ from pico_utils import to_cp437 as _to_cp437
 from pico_utils import BCYAN, BGREEN, BLACK, BLUE, BRED, BWHITE, BYELLOW, GREY, WHITE
 from pico_utils import CON_COLS, CON_ROW_H, CON_ROWS
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 
 WIDTH = 320
 HEIGHT = 320
@@ -600,13 +600,13 @@ def list_row(y, label, hint="", number="", selected=False, mark=None, wide=WIDTH
             switch(end - 24, y, value, BCYAN if selected else BLACK)
             end -= 32
         elif kind == "swatch":
-            end = right(words, end, y, soft) - 8
+            end = min(right(words, end, y, soft), end - 7 * CHAR_W) - 8
             card(end - 64, y - 1, 64, 13, BLACK)
             for i in range(6):
                 fill_rect(end - 60 + i * 10, y + 2, 7, 7, 9 + i)
             end -= 72
-        else:
-            end = right(words, end, y, soft) - 8
+        else:  # the sliders of a list start at one x, up to 7 characters
+            end = min(right(words, end, y, soft), end - 7 * CHAR_W) - 8
             meter(end - 80, y + 3, 80, value, BLACK if selected else BCYAN, 6, soft)
             end -= 88
     elif hint:

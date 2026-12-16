@@ -1,16 +1,17 @@
-"""Files: browse flash (/) and the SD card (/sd), view text, edit with the
-firmware's editor (pye), run .py files, make files and folders, delete.
+"""Files: the SD card (/sd) first, then the flash (/) with the toolkit's own
+files behind one row; read texts and books (reader.py), edit with the
+firmware's editor (pye), run .py files, make files and folders, delete, and
+exchange files with a computer (transfer.py).
 It never asks the SD card for free space: the first statvfs() on a big card
 scans the whole FAT (over a minute on 32 GB)."""
 
 import gc
 import os
 
-from pico_utils import DISPLAY_WIDTH, PAGE_LINES
 from pico_utils import clear_screen as _clear_screen, ensure_screen as _ensure_screen
-from pico_utils import format_bytes as _format_bytes, footer as _footer
+from pico_utils import format_bytes as _format_bytes
 from pico_utils import confirm as _confirm, drawn as _drawn
-from pico_utils import paint as _paint, pick as _pick, read_key as _read_key
+from pico_utils import pick as _pick
 from pico_utils import read_line as _read_line, screen_header as _screen_header
 from pico_utils import wait_key as _wait_key
 from pico_utils import console_resume as _console_resume, console_suspend as _console_suspend
@@ -18,19 +19,17 @@ from pico_utils import clean as _clean, sort_by as _sort_by
 from pico_utils import BCYAN, BGREEN, BMAGENTA, BRED, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-16.1"
-VIEW_MAX = 32768  # bytes the viewer reads from one file
+MODULE_VERSION = "2026-12-16.2"
 EDIT_MAX = 32768  # the editor holds the whole file in RAM, several times over
 _DIR = 0x4000
 _QUIT = ("q", "Q", "esc", "eof")
 _KEYS = (
     (("Enter", "open"), ("←", "up"), ("e", "edit"), ("r", "run"), ("d", "delete")),
-    (("n", "new file"), ("m", "new folder"), ("editor", "^S save, Esc quit")),
+    (("n", "new"), ("m", "folder"), ("t", "transfer"), ("editor", "^S, Esc")),
 )
-# Control bytes the terminal would act on instead of drawing (SO and SI too):
-# every one but tab, line feed and carriage return, which text_lines lays out.
-_CONTROL = tuple(chr(code) for code in range(32) if code not in (9, 10, 13)) + ("\x7f",)
-
+_PROSE = ("txt", "md")  # wrapped at words; the rest is cut at the width
+_SYSTEM = "System files"  # the row that opens the flash root's own files
+SD = "/sd"
 
 # ── paths and listing ───────────────────────────
 
@@ -86,60 +85,6 @@ def is_binary(sample):
     return bad * 10 > len(sample)
 
 
-def _utf8_end(data):
-    # Length without a multi-byte character cut off by a capped read.
-    end = len(data)
-    for back in (1, 2, 3):
-        if back > end:
-            break
-        byte = data[end - back]
-        if byte & 0xC0 == 0x80:  # continuation byte: look for the lead
-            continue
-        if byte >= 0xC0 and (2 if byte < 0xE0 else 3 if byte < 0xF0 else 4) > back:
-            return end - back
-        break
-    return end
-
-
-def decode(data):
-    """Bytes to text; a cut multi-byte character at the end is dropped,
-    other invalid UTF-8 shows as '?'."""
-    end = _utf8_end(data)
-    try:
-        return str(data if end == len(data) else data[:end], "utf-8")
-    except UnicodeError:
-        pass
-    # Not UTF-8 (Latin-1...): bytes from 0x80 as "?", one pass, one decode.
-    # A join over the bytes built a list as long as the file: ~460 KB of
-    # heap for 32 KB of text.
-    buf = bytearray(data)
-    for i in range(len(buf)):
-        if buf[i] > 127:
-            buf[i] = 63
-    return str(buf, "utf-8")
-
-
-def text_lines(text, width=DISPLAY_WIDTH):
-    """Screen lines: hard-wrapped at `width`, indentation and blank lines
-    kept, tabs as 4 spaces, terminal control bytes as '?'."""
-    for ch in _CONTROL:
-        if ch in text:
-            text = text.replace(ch, "?")
-    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
-    if text.endswith("\n"):
-        text = text[:-1]
-    out = []
-    for line in text.split("\n"):
-        if len(line) <= width:
-            out.append(line)
-            continue
-        # cut by index: line = line[width:] copied the rest at every cut (a
-        # 32 KB line, ~10 MB of short-lived strings and many collections)
-        for i in range(0, len(line), width):
-            out.append(line[i : i + width])
-    return out
-
-
 def _short(path, limit=30):
     # shown on screen: a name on the card can hold control characters
     path = _clean(path)
@@ -155,39 +100,18 @@ def system_file(path):
 # ── actions ─────────────────────────────────────
 
 
-def pager(title, lines):
-    """Page through `lines`: Space/Enter/arrows move a page, q closes."""
-    rows = max(3, PAGE_LINES)
-    top = 0
-    total = len(lines)
-    while True:
-        place = "{}-{}/{}".format(top + 1 if total else 0, min(top + rows, total), total)
-        _screen_header(title, True, place)
-        for line in lines[top : top + rows]:
-            print(line)
-        _footer((("Space ↓", "page"), ("↑", "back"), ("q", "close")))
-        try:
-            key = _read_key()
-        except KeyboardInterrupt:
-            key = "esc"
-        if key in _QUIT or key == "left":
-            return
-        if key in (" ", "enter", "down", "right", "pgdn") and top + rows < total:
-            top += rows
-        elif key in ("up", "pgup", "b") and top > 0:
-            top = max(0, top - rows)
-
-
 def view(path):
-    """Show a text file (its first VIEW_MAX bytes)."""
+    """Read a text file of any size."""
     try:
         size = os.stat(path)[6]
         with open(path, "rb") as f:
-            binary = is_binary(f.read(512))  # all it looks at
-            if not binary:
-                f.seek(0)
-                gc.collect()
-                lines = text_lines(decode(f.read(VIEW_MAX)))
+            binary = is_binary(f.read(512))
+        if not binary:
+            import reader
+
+            end = path.lower().rsplit(".", 1)[-1]
+            reader.show_file(path, _clean(path.rsplit("/", 1)[-1]), end in _PROSE)
+            return True
     except OSError as error:
         print("Can't read {}: {}".format(_short(path, 40), error))
         _wait_key()
@@ -197,16 +121,11 @@ def view(path):
         print("Out of memory: can't show {}.".format(_short(path)))
         _wait_key()
         return False
-    if binary:
-        _screen_header(_short(path))
-        print("")
-        print("Binary file, {}.".format(_format_bytes(size)))
-        _wait_key()
-        return False
-    if size > VIEW_MAX:
-        lines.append(_paint("[first {} of {}]".format(_format_bytes(VIEW_MAX), _format_bytes(size)), GREY))
-    pager(_short(path), lines)
-    return True
+    _screen_header(_short(path))
+    print("")
+    print("Binary file, {}.".format(_format_bytes(size)))
+    _wait_key()
+    return False
 
 
 def edit(path):
@@ -338,6 +257,8 @@ def _new_folder(folder):
 
 def _mark(icons, name, is_dir):
     # (small icon, its colour) of a row
+    if is_dir is None:
+        return icons.S_CODE, GREY
     if is_dir:
         return icons.S_FOLDER, BYELLOW
     end = name.lower().rsplit(".", 1)[-1]
@@ -350,14 +271,49 @@ def _mark(icons, name, is_dir):
     return icons.S_FILE, BCYAN if end in ("txt", "md") else WHITE
 
 
-def browse(path="/"):
-    """File browser from `path`; q goes back."""
+def _has_card():
+    return _exists(SD)
+
+
+def _items(folder, system):
+    # What the list shows of a folder: in the flash root the toolkit's files
+    # are one row, opened on their own (system)
+    items = entries(folder)
+    if folder != "/":
+        return items
+    if system:
+        return [item for item in items if not item[1]]
+    count = sum(1 for item in items if not item[1])
+    items = [item for item in items if item[1]]
+    if count:
+        items.append((_SYSTEM, None, count))
+    return items
+
+
+def _transfer():
+    import transfer
+
+    transfer.serve()
+
+
+def _hint(item):
+    if item[1] is None:
+        return "{} files".format(item[2])
+    return "folder" if item[1] else _format_bytes(item[2])
+
+
+def browse(path=None):
+    """File browser from `path` (the SD card, or the flash without one); q
+    goes back."""
+    if path is None:
+        path = SD if _has_card() else "/"
     folder = path if path.startswith("/") else join(os.getcwd(), path)
+    system = False  # the flash root's own files are listed
     want = None  # name to highlight after a change of folder or a new item
     pos = 0
     while True:
         try:
-            items = entries(folder)
+            items = _items(folder, system)
         except OSError as error:
             print("Can't list {}: {}".format(_short(folder, 40), error))
             _wait_key()
@@ -372,36 +328,45 @@ def browse(path="/"):
                 if item[0] == want:
                     pos = i
             want = None
-        labels = [_clean(name) + "/" if is_dir else _clean(name) for name, is_dir, size in items]
-        hints = ["folder" if is_dir else _format_bytes(size) for name, is_dir, size in items]
+        labels = [_clean(item[0]) + "/" if item[1] else _clean(item[0]) for item in items]
+        hints = [_hint(item) for item in items]
         marks = None
         if _drawn() is not None:
             import icons
 
             marks = [_mark(icons, name, is_dir) for name, is_dir, size in items]
-        key, index = _pick(_short(folder), labels, hints, _KEYS, pos, marks)
+        title = _SYSTEM if system else "PicoCalc" if folder == "/" else _short(folder)
+        key, index = _pick(title, labels, hints, _KEYS, pos, marks)
         pos = index or 0
         if key in _QUIT:
             _clear_screen()
             return None
         if key in ("left", "backspace"):
-            if folder != "/":
+            if system:
+                system, want = False, _SYSTEM
+            elif folder != "/":
                 want = folder.rstrip("/").rsplit("/", 1)[-1]
                 folder = parent(folder)
             continue
-        if key == "n":
-            want = _new_file(folder)
+        if key == "t":
+            _transfer()
             continue
-        if key == "m":
-            want = _new_folder(folder)
+        if key in ("n", "m"):
+            want = _new_file(folder) if key == "n" else _new_folder(folder)
+            if want is not None and folder == "/":
+                system = key == "n"  # a new file in the root is among them
             continue
         if index is None:
             continue
         name, is_dir, size = items[index]
+        if is_dir is None:
+            if key in ("enter", "right"):
+                system, pos = True, 0
+            continue
         target = join(folder, name)
         if key in ("enter", "right"):
             if is_dir:
-                folder, pos = target, 0
+                folder, pos, system = target, 0, False
             else:
                 view(target)
         elif key == "e" and not is_dir:
@@ -423,9 +388,9 @@ def ver():
 
 def help():
     print("-- Files --")
-    print("browse(path='/')  b()  Browser: Enter opens,")
-    print("                       <- goes up, e/r/d/n/m")
-    print("view(path)        v()  Show a text file")
+    print("browse(path)      b()  Browser: Enter opens,")
+    print("                       <- goes up, e/r/d/n/m/t")
+    print("view(path)        v()  Read a text or a book")
     print("edit(path)        e()  Firmware editor:")
     print("                       Ctrl+S save, Esc quit")
     print("No SD free space here: statvfs on a big card")

@@ -82,11 +82,66 @@ def screen(name, body, module=None, pressed=()):
     return texts
 
 
+def to_console(*args, end="\n"):
+    # print() as on the PicoCalc, where the console draws it
+    gfx.CON.write((" ".join([str(x) for x in args]) + end).encode())
+
+
 def words(texts):
     return [t[0] for t in texts]
 
 
 # ── one by one ──────────────────────────────────
+
+
+def test_reader():
+    import reader
+
+    source = reader.Lines(["\x1b[38;5;14m" + "w" * 52 + "\x1b[0m"] * 60)
+    keys = (("n", "next"),)
+    reader.print = to_console
+    texts = screen("reader", lambda: reader.show(LONG, source, keys), reader, ("down", "down", "up", " ", "end", "home"))
+    check("the last row is above the keys", max([y for codes, x, y in texts if codes[:2] == b"ww"]) < 300, True)
+    path = HERE + "/_tmp_screen.txt"
+    write_file(path, "Some words that wrap at the edge of the screen. " * 200)
+    source = reader.File(path)
+    try:
+        texts = screen("a book", lambda: reader.show("Book", source), reader, (" ", "down", "up", "5"))
+        check("how far in the header", words(texts)[-1][-1:], b"%")
+    finally:
+        del reader.print
+        source.close()
+        rm_tmp(path)
+
+
+def test_chat():
+    import ai_chat
+
+    ai_chat._response_append("word " * 90, "answer " * 190, "m", 5, ["https://" + "a" * 90])
+    saved = swap(ai_chat, {"_load_config": lambda: {"web": True}})
+    try:
+        screen("AI chat", ai_chat.chat, None, ("a", "b", "backspace", "esc"))
+        ai_chat._LAST_RESPONSES[:] = []
+        texts = screen("AI chat, empty", ai_chat.chat, None, ("esc",))
+        check("what it searches with", b"opus-5-5 + web" in words(texts), True)
+    finally:
+        unswap(ai_chat, saved)
+        ai_chat._LAST_RESPONSES[:] = []
+
+
+def test_files_and_digests():
+    import files
+    import rss_news
+
+    items = [(LONG, True, 0), ("a" * 60 + ".txt", False, 10**9), (files._SYSTEM, None, 99)]
+    saved = swap(files, {"_items": lambda folder, system: items})
+    try:
+        screen("Files", lambda: files.browse("/"), None, ("down", "down", "esc"))
+    finally:
+        unswap(files, saved)
+    digests = [[n, "Independent news \xb7 {} dicembre {}".format(n, LONG), n % 2 == 0] for n in range(40)]
+    shelf = rss_news._digest_marks
+    screen("Digests", lambda: pu.pick("Digests", [d[1] for d in digests], ["new"] * 40, rss_news._DIGEST_KEYS, 0, shelf(digests)), None, ("down",))
 
 
 def test_weather():
@@ -155,8 +210,12 @@ def test_clock():
             unswap(c, saved_time)
             unswap(gfx, saved_fill)
         check("the full bar is cleared", (54, 118, 212, 6, pu.BLACK) in fills, True)
-        for secs in (5, 3599, 99 * 3600 + 59):
-            screen("countdown {}".format(secs), lambda: check("q stops it", c.countdown(secs), False), c, (None, "q"))
+        for secs in (5, 3599, 86400):
+            screen("countdown {}".format(secs), lambda: check("q stops it", c.countdown(secs), None), c, (None, "q"))
+        screen("countdown left running", lambda: check("b leaves it", c.countdown(90), None), c, (None, "b"))
+        check("it goes on", 80 < (c.countdown_left() or 0) <= 90, True)
+        screen("and back to it", lambda: check("q stops it there", c.countdown_again(), None), c, ("q",))
+        check("stopped, its alarm too", (c.countdown_left(), pu._ALARM[0]), (None, None))
     finally:
         unswap(c, saved)
     if pu.drawn() is None:
@@ -234,6 +293,13 @@ def test_music_and_piano():
     saved = swap(gfx, {"light": lambda: True})
     try:
         screen("piano, dark on light", lambda: sy._draw_piano(gfx))
+        played = []
+        real = swap(sy, {"demo": played.append, "_vol": 95, "_select_list": lambda title, names: names.index("Nokia tune")})
+        try:
+            screen("volume and tunes", sy.piano, sy, ("up", "down", "t", "q"))
+            check("the piano's volume and a tune", (sy._vol, played), (90, ["nokia"]))
+        finally:
+            unswap(sy, real)
         check("its white keys are not the darkest colour", sy._INKS[0] != 15, True)
     finally:
         unswap(gfx, saved)
@@ -358,7 +424,7 @@ def test_settings_and_boxes():
     real = themes.apply
     themes.apply = applied.append
     try:
-        screen("settings", st.show, None, ("right", "right", "left", "q"))
+        screen("settings", st.show, None, ("down", "right", "right", "left", "q"))
     finally:
         themes.apply = real
         unswap(st, saved)
@@ -367,6 +433,103 @@ def test_settings_and_boxes():
     check("and is kept", store["theme"], names[1])
     screen("a long question", lambda: pu.confirm("Delete this file?", LONG[:46]), None, ("n",))
     screen("a game's box", lambda: gfx.box((("Game over", 9), ("Score 9999999", 7)), (("Enter", "again"), ("q", "back"))))
+
+
+def test_speed_dial():
+    import settings as st
+
+    store = dict(pu.SETTINGS_DEFAULTS)
+    asked = []
+    changed = {"_settings": lambda: store, "_set_setting": lambda k, v: store.update({k: v})}
+    changed["_confirm"] = lambda *a: asked.append((a[0], store["fast_screen"])) and False
+    changed["_notice"] = lambda *a: asked.append(a[0])
+    saved = swap(st, changed)
+    real = st.speed.apply
+    st.speed.apply = lambda mhz, fast: True
+    try:
+        texts = screen("the dial", st.speed_screen, st, ("right", "right", "right", "right", "right", "right", "left", "f", "q"))
+        check("it stops at the end, then one down", store["mhz"], 190)
+        check("each number drawn", [t for t in (b"150", b"200") if t in words(texts)], [b"150", b"200"])
+        want = [("Is the picture clean?", False)]  # asked before it is saved
+        check("the faster picture is asked about, and goes back", (asked, store["fast_screen"]), (want, False))
+        del asked[:]
+        store.update({"fast_screen": True, "mhz": 150})
+        screen("turned with the fast screen on", st.speed_screen, st, ("right", "right", "left", "left", "q"))
+        check("back where it was seen clean: no question", (asked, store["fast_screen"], store["mhz"]), ([], True, 150))
+        screen("faster with the fast screen on", st.speed_screen, st, ("right", "right", "q"))
+        check("one question, at the end", (asked, store["fast_screen"], store["mhz"]), ([("Is the picture clean?", False)], False, 170))
+        screen("standard", st.speed_screen, st, ("s", "q"))
+        check("back as made", store["mhz"], 150)
+        st.speed.apply = lambda mhz, fast: False
+        screen("music on", st.speed_screen, st, ("right", "q"))
+        check("refused with the music on", (store["mhz"], asked[-1]), (150, "Stop the music first"))
+    finally:
+        st.speed.apply = real
+        unswap(st, saved)
+
+
+def test_speed_given_up():
+    import menu
+
+    screen("what the launcher says then", lambda: pu.notice("The last starts at 200 MHz did not get here: back to 150 MHz."), None, ("enter",))
+    changed = {"_start_work": lambda: LONG, "_autoconnect": lambda: None, "_hints": lambda: [""] * 16}
+    changed.update({"_ensure_screen": lambda: None, "_apply_settings": lambda: None})
+    saved = swap(menu, changed)
+    said = []
+    real = menu._notice
+    menu._notice = lambda text: said.append(text)
+    try:
+        screen("and the menu opens", lambda: menu._loop(False, "gone back"), menu, ("q",))
+        check("said once", said, ["gone back"])
+    finally:
+        menu._notice = real
+        unswap(menu, saved)
+
+
+def test_home_and_homelab():
+    import home
+    import homelab
+    import router
+
+    config = {"sonos": {"host": "10.0.0.2", "name": LONG}, "hue": {"host": "10.0.0.3", "user": "k"}}
+    rooms = [[str(i), LONG[i:], i % 2 == 0, 100, "Room"] for i in range(11)]
+    saved = swap(home, {"_config": lambda: config, "_check_wifi": lambda: True, "rooms": lambda hue: rooms, "_confirm": lambda *a: False})
+    try:
+        for sonos in (("PLAYING", LONG, LONG, 100), ("STOPPED", "", "", 0)):
+            home.playing = lambda host: sonos
+            screen("home", home.show, home, ("down", "right", "down", "down", "down", "down", "down", "up", "left", "0", "q"))
+        home.rooms = lambda hue: []
+        screen("home without rooms", home.show, home, ("down", "q"))
+    finally:
+        unswap(home, saved)
+    config = {"boxes": [{"name": LONG, "host": "a", "mac": "x"}] * 3, "metrics": {"url": "u"}, "github": {"token": "t"}}
+    pulls = [(LONG, 12345, LONG, state) for state in ("SUCCESS", "FAILURE", "PENDING", "")]
+    saved = swap(homelab, {"load_json": lambda path: config, "_check_wifi": lambda: True, "box_up": lambda *a: True, "_poll_key": lambda: None})
+    real = (homelab.metrics, homelab.github)
+    try:
+        for values, github in (([100, 75.5, 0, 0, 12, None], (99, pulls, [LONG], True)), ([None] * 6, (0, [], [], False))):
+            homelab.metrics = lambda c: values
+            homelab.github = lambda c: github
+            homelab._STATE.clear()
+            screen("homelab", homelab.show, homelab, ("q",))
+
+        def fails(c):
+            raise ValueError(LONG)
+
+        homelab.metrics = homelab.github = fails
+        homelab._STATE.clear()
+        screen("homelab, no answer", homelab.show, homelab, ("r", "q"))
+    finally:
+        homelab.metrics, homelab.github = real
+        homelab._STATE.clear()
+        unswap(homelab, saved)
+    states = {"line": lambda h: (True, 10**8, LONG[:20], 10**9, 10**8), "model": lambda h: LONG[:30], "gateway": lambda: "10.0.0.1"}
+    states.update({"traffic": lambda h: (10**9, 0), "_check_wifi": lambda: True})
+    saved = swap(router, states)
+    try:
+        screen("router", router.show, router, (None, "q"))
+    finally:
+        unswap(router, saved)
 
 
 def test_launcher_tiles():
@@ -382,4 +545,14 @@ def test_launcher_tiles():
             unswap(menu, saved)
 
 
-run(globals())
+def unload():
+    # The apps a test loaded, as the launcher does when memory is short:
+    # all of them together do not fit on the device.
+    for name in ("menu", "ai_chat", "files", "rss_news", "reader", "weather", "cal", "clock_ntp", "sys_status", "wifi_manager",
+                 "transfer", "music", "synthesizer", "games", "snake", "tetris", "space", "notes", "apps", "settings", "speed",
+                 "home", "homelab", "router", "scientific_calc"):
+        sys.modules.pop(name, None)
+    gc.collect()
+
+
+run(globals(), unload)

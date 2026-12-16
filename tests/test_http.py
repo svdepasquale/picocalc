@@ -33,6 +33,11 @@ class FakeConn:
         self.pos += len(chunk)
         return chunk
 
+    def readinto(self, buf):
+        chunk = self.read(len(buf))
+        buf[: len(chunk)] = chunk
+        return len(chunk)
+
     def close(self):
         self.closed = True
 
@@ -184,14 +189,18 @@ def test_join_url():
 
 def test_caps_and_refusals():
     def chunked(conns):
+        check("chunked body", pico_net.get("http://a.example/").content, b"hello world")
+        raw = pico_net.get("http://a.example/").raw
+        part = bytearray(4)
+        check("and as it comes", (raw.readinto(part), bytes(part), raw.read(9)), (4, b"hell", b"o"))
         try:
-            pico_net.get("http://a.org/")
-            got = "read"
+            got = pico_net.get("http://a.example/").content
         except ValueError as error:
             got = str(error)
-        check("chunked refused", got, "chunked responses not supported")
+        check("not a chunk", got, "bad chunk")
 
-    serve([answer(200, [("Transfer-Encoding", "chunked")], b"5\r\nhello\r\n0\r\n\r\n")], chunked)
+    body = b"5\r\nhello\r\n6;x=y\r\n world\r\n0\r\n\r\n"
+    serve([answer(200, [("Transfer-Encoding", "chunked")], data) for data in (body, body, b"zz\r\n")], chunked)
 
     def big(conns):
         r = pico_net.get("http://a.org/", max_bytes=10)
@@ -315,9 +324,35 @@ def test_root_ye():
     import binascii
     import hashlib
 
-    der = pico_net._roots()[4]
+    der = pico_net._roots("api.anthropic.com")[4]
     got = binascii.hexlify(hashlib.sha256(der).digest())
     check("Root YE", got, b"e14ffcad5b0025731006caa43a121a22d8e9700f4fb9cf852f02a708aa5d5666")
+
+
+def test_host_root():
+    alone = pico_net._roots("api.github.com")
+    check("GitHub: its own root only", (len(alone), b"USERTrust ECC" in alone[0]), (1, True))
+    check("nobody else's", alone[0] in pico_net._roots("api.github.com.example"), False)
+    check("Grafana's metrics", b"DigiCert Global Root G2" in pico_net._roots("prometheus-prod-1.grafana.net")[0], True)
+    check("its own site: the usual ones", len(pico_net._roots("me.grafana.net")), len(pico_net._ROOTS))
+
+
+def test_soap():
+    def body(conns):
+        text = pico_net.soap("http://10.0.0.9:1400/c", "urn:x:service:AV:1", "SetVolume", (("InstanceID", 0), ("V", 7)))
+        check("a value", (pico_net.xml_value(text, "CurrentVolume"), pico_net.xml_value(text, "Current"), pico_net.xml_value(text, "None")), ("12", "", ""))
+        sent = conns[0].sent.decode()
+        check("action", 'SOAPAction: "urn:x:service:AV:1#SetVolume"' in sent, True)
+        check("arguments", "<u:SetVolume xmlns:u=\"urn:x:service:AV:1\"><InstanceID>0</InstanceID><V>7</V></u:SetVolume>" in sent, True)
+        try:
+            pico_net.soap("http://10.0.0.9:1400/c", "s", "Play")
+            got = ""
+        except OSError as error:
+            got = str(error)
+        check("an error is said", got, "HTTP 500")
+
+    reply = b"<a><CurrentVolume>12</CurrentVolume><None/></a>"
+    serve([answer(200, [], reply), answer(500)], body)
 
 
 def test_clock_rule():

@@ -340,10 +340,16 @@ def test_latest_stops_between_feeds():
 def test_news_detail_one_pager():
     # one pager for every field: a pager per field let a long summary
     # scroll the lines above it off before the first prompt
+    import reader
+
     pages = []
-    saved = (rss_news._paged_lines, rss_news._screen_header)
-    rss_news._paged_lines = lambda lines, page_lines=pu.PAGE_LINES: pages.append(lines)
-    rss_news._screen_header = lambda title, status=True, note="": pages.append(note)
+    left = [("f", 4), ("q", 0), ("q", 0), ("q", 0)]
+
+    def show(title, lines, keys=(), pos=0):
+        pages.extend((title, lines, keys, pos))
+        return left.pop(0)
+
+    saved = swap(reader, {"show_lines": show})
     item = {
         "source": "BBC World",
         "date": "Sat, 04 Oct 2026 08:15:00 +0200",
@@ -351,11 +357,17 @@ def test_news_detail_one_pager():
         "summary": "parola " * 60,
         "link": "http://a",
     }
+    saved_news = swap(rss_news, {"_mf_article": lambda number: ["all of " + str(number)], "_screen_header": lambda *args: None})
     try:
+        item["mf_id"] = 7
+        check("it waited for its key", rss_news._render_news_detail(item, 1, 3), True)
+        check("f: the full text, then back where it was", (pages[2], pages[5], pages[11]), ((("f", "full text"),), ["all of 7"], 4))
+        del pages[:], item["mf_id"]
         rss_news._render_news_detail(item, 1, 3)
     finally:
-        rss_news._paged_lines, rss_news._screen_header = saved
-    check("its place in the header, one pager", (pages[0], len(pages)), ("2/3", 2))
+        unswap(rss_news, saved_news)
+        unswap(reader, saved)
+    check("its place in the title, no server to ask", (pages[0], pages[2], len(pages)), ("Article 2/3", (), 4))
     lines = [plain(line) for line in pages[1]]
     check("source, date without its zone", lines[:2], ["BBC World", "Sat, 04 Oct 2026 08:15:00"])
     check("title after them", lines[2:4], ["", "Titolo"])
@@ -395,6 +407,52 @@ def test_fetch_feed_low_memory():
 # ── notes ───────────────────────────────────────
 
 import notes
+
+
+def test_note_in_the_editor():
+    import files
+    import notes
+
+    seen = []
+
+    def editor(path):
+        with open(path) as f:
+            seen.append(f.read())
+        if text[0] is not None:
+            with open(path, "w") as f:
+                f.write(text[0])
+
+    text = ["new words\r\nand more\n"]
+    note = [{"t": "old words", "b": "old words\nhere", "ts": "", "done": False}]
+    changed = {"_NOTES": note, "_EDIT_FILE": HERE + "/_tmp_note.txt", "_save_notes": lambda n: True}
+    saved = swap(notes, changed)
+    real = files.edit
+    files.edit = editor
+    try:
+        check("changed", (notes._edit_screen(0), seen), (True, ["old words\nhere"]))
+        check("text, and the title that was its first words", (note[0]["b"], note[0]["t"]), ("new words\nand more", "new words"))
+        check("the file is gone", "_tmp_note.txt" in os.listdir(HERE), False)
+        note[0]["t"] = "A title"
+        text[0] = "other"
+        notes._edit_screen(0)
+        check("a title of its own stays", (note[0]["t"], note[0]["b"]), ("A title", "other"))
+        text[0] = None
+        check("left as it was", (notes._edit_screen(0), note[0]["b"]), (True, "other"))
+        text[0] = "y" * 900
+        waited = []
+        real_wait = notes._wait_key
+        notes._wait_key = lambda *a: waited.append(1)
+        try:
+            notes._act("e", 0)
+        finally:
+            notes._wait_key = real_wait
+        check("a note that was cut waits to say so", (len(note[0]["b"]), waited), (notes.MAX_NOTE_CHARS, [1]))
+        note[0]["b"] = "other"
+        text[0] = ""
+        check("never empty", (notes._edit_screen(0), note[0]["b"]), (False, "other"))
+    finally:
+        files.edit = real
+        unswap(notes, saved)
 
 
 def test_note_stamp_needs_clock():

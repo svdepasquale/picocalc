@@ -19,7 +19,7 @@ DATA_FILE = "notes_data.json"
 MAX_NOTES = 50
 MAX_NOTE_CHARS = 800
 MAX_TITLE_CHARS = 60
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 
 _NOTES = None
 
@@ -248,9 +248,13 @@ def edit(index, text):
         return False
     old_body = notes[pos]["b"]
     old_ts = notes[pos].get("ts", "")
+    old_title = notes[pos].get("t", "")
+    if old_title == _clip(old_body.split("\n")[0], 30):  # the note's own first words
+        notes[pos]["t"] = _clip(body.split("\n")[0], 30)
     notes[pos]["b"] = body
     notes[pos]["ts"] = _ts()
     if not _save_notes(notes):
+        notes[pos]["t"] = old_title
         notes[pos]["b"] = old_body
         notes[pos]["ts"] = old_ts
         print("Save failed.")
@@ -282,13 +286,42 @@ def _note_key(key, note, pos):
         (undone if note.get("done") else done)(pos + 1)
 
 
-_KEYS = (("Enter", "read"), ("a", "add"), ("x", "done"), ("d", "delete"), ("c", "clear done"))
+_KEYS = (
+    (("Enter", "read"), ("a", "add"), ("e", "edit"), ("x", "done"), ("q", "back")),
+    (("d", "delete"), ("c", "clear done")),
+)
+_EDIT_FILE = "note_edit.txt"  # the note while the editor has it
+
+
+def _edit_screen(pos):
+    # In the firmware's editor, through a file: True once changed
+    import os
+
+    import files
+
+    body = _NOTES[pos].get("b", "")
+    try:
+        with open(_EDIT_FILE, "w") as f:
+            f.write(body)
+        files.edit(_EDIT_FILE)
+        with open(_EDIT_FILE) as f:
+            text = f.read(4 * MAX_NOTE_CHARS).replace("\r", "")
+    except (OSError, ValueError) as error:  # ValueError: not UTF-8
+        print("Not changed:", error)
+        return False
+    finally:
+        try:
+            os.remove(_EDIT_FILE)
+        except OSError:
+            pass
+    return True if text.strip() == body.strip() else edit(pos + 1, text)
 
 
 def _read(pos):
     # One note, with its keys under it; True to stay on the list's row
     _render_note_detail(_NOTES[pos], pos, len(_NOTES))
-    _footer((("x", "undo" if _NOTES[pos].get("done") else "done"), ("d", "delete"), ("any key", "back")))
+    done_key = ("x", "undo" if _NOTES[pos].get("done") else "done")
+    _footer((done_key, ("e", "edit"), ("d", "delete"), ("any key", "back")))
     try:
         return _read_key()
     except KeyboardInterrupt:
@@ -296,12 +329,15 @@ def _read(pos):
 
 
 def _act(key, pos):
-    # x and d, on the list or on an open note; a failure waits for a key, as
+    # x, e and d, on the list or on an open note; a failure waits for a key, as
     # the list is drawn over it
     note = _NOTES[pos]
     ok = True
     if key == "x":
         ok = (undone if note.get("done") else done)(pos + 1)
+    elif key == "e":
+        # a cut note says so: read it before the list comes back
+        ok = _edit_screen(pos) and len(note.get("b", "")) < MAX_NOTE_CHARS
     elif key == "d" and _confirm("Delete this note?", _clip(note.get("t", "?"), 40)):
         ok = rm(pos + 1)
     if not ok:

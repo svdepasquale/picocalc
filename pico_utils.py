@@ -18,7 +18,7 @@ HTTP_TIMEOUT = 15
 USER_AGENT = "PicoCalc"
 CLOCK_CONFIG_FILE = "clock_config.json"
 MIN_SYNCED_YEAR = 2024
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 
 _QUIT_KEYS = ("q", "Q", "esc", "eof")
 _ESC_WAIT_MS = 30
@@ -528,9 +528,9 @@ def status_parts():
 
 
 def status_text():
-    # "12:34  WiFi  Bat 87%", "+" while charging
+    # "12:34  Wi-Fi  Bat 87%", "+" while charging
     clock, wifi, level, extra = status_parts()
-    parts = [part for part in (extra, clock, "WiFi" if wifi else "") if part]
+    parts = [part for part in (extra, clock, "Wi-Fi" if wifi else "") if part]
     if level is not None:
         parts.append("Bat {}%{}".format(level[0], "+" if level[1] else ""))
     return "  ".join(parts)
@@ -912,9 +912,9 @@ def wait_key(prompt=None, keys=(("any key", "back"),)):
     return key
 
 
-def confirm(question, detail=""):
+def confirm(question, detail="", timeout_ms=None):
     """Ask for a y in a box (or on a printed line): True for y, False for any
-    other key."""
+    other key, or for none in timeout_ms."""
     con = _CONSOLE[0]
     if con is not None:
         import gfx
@@ -926,20 +926,43 @@ def confirm(question, detail=""):
     else:
         print(question + (" " + detail if detail else "") + " y/n")
     try:
-        key = read_key()
+        key = read_key(timeout_ms)
     except KeyboardInterrupt:  # Ctrl+C cancels, as n does
         key = "esc"
     return key in ("y", "Y")
 
 
-def read_line(prompt="", mask=None, max_len=120):
+def notice(text, detail="", timeout_ms=None):
+    """Say something in a box (or on printed lines) until a key, or for
+    timeout_ms."""
+    lines = [(clean(line), BWHITE) for line in wrap_text(text, min(44, DISPLAY_WIDTH))]
+    if detail:
+        lines += [(clean(line), GREY) for line in wrap_text(detail, min(44, DISPLAY_WIDTH))]
+    if _CONSOLE[0] is not None:
+        import gfx
+
+        gfx.box(lines, (("any key", "ok"),), BYELLOW)
+    else:
+        for line, _ in lines:
+            print(line)
+    try:
+        read_key(timeout_ms)
+    except KeyboardInterrupt:
+        pass
+
+
+def read_line(prompt="", mask=None, max_len=120, text="", stops=()):
     # Line entry with Backspace; Enter returns the text, Esc returns None.
-    # mask (e.g. "*") is echoed instead of the characters.
-    print(prompt, end="")
-    chars = []
+    # mask (e.g. "*") is echoed instead of the characters. text: what is
+    # there to start with; a key of stops returns (key, the text so far).
+    chars = list(text)
+    print(prompt + (mask * len(chars) if mask else text), end="")
     while True:
         _show_cursor()
         key = read_key()
+        if key in stops:
+            print()
+            return key, "".join(chars)
         if key == "enter":
             print()
             return "".join(chars)
@@ -1192,8 +1215,8 @@ def browse_items(
         elif key in ("d", "up", "enter"):
             if render_detail is not None:
                 clear_screen()
-                render_detail(item, pos, total)
-                wait_key()
+                if render_detail(item, pos, total) is None:  # True: it waited
+                    wait_key()
         elif key and len(key) == 1 and key.isdigit():
             num = _read_digits(key)
             if num is not None:
@@ -1485,6 +1508,8 @@ SETTINGS_DEFAULTS = {
     "wifi_sleep": True,  # Wi-Fi off after a minute of screen off in a key wait
     "autoconnect": True,  # the launcher joins a saved network at start
     "theme": "Ink",  # the screen's colours (themes.py)
+    "mhz": 150,  # the processor's clock (speed.py), set at start
+    "fast_screen": False,  # the panel's refresh at twice its pace (speed.py)
 }
 _SETTINGS = [None]
 
@@ -1606,6 +1631,26 @@ def remove_service(fn):
         _HOOKS.remove(fn)
 
 
+_ALARM = [None, None]  # ticks when it is due, what to call then
+
+
+def set_alarm(due, fn):
+    """Call fn() once at `due` (ticks): in key waits, on polls and in a
+    game's frames, which run no services. One at a time; None, None removes
+    it."""
+    _ALARM[:] = [due, fn]
+
+
+def check_alarm(now):
+    if _ALARM[0] is not None and ticks_diff(now, _ALARM[0]) >= 0:
+        fn = _ALARM[1]
+        _ALARM[:] = [None, None]
+        try:
+            fn()
+        except Exception:
+            pass
+
+
 def speakers_busy():
     """True while the music plays in the background: its DMA owns the
     speakers' PWM slice, and a tone set up there (a game's blip, a beep)
@@ -1615,8 +1660,11 @@ def speakers_busy():
 
 
 def background_work():
-    """What key waits run besides the keys: the services and the tick."""
+    """What key waits run besides the keys: the services, the tick and the
+    alarm."""
     work = list(_HOOKS)
+    if _ALARM[1] is not None:
+        work.append(_ALARM[1])
     if _TICK[0] is not None:
         work.append(_TICK[0])
     return work
@@ -1657,6 +1705,7 @@ def _services(now, waiting):
         since = ticks_diff(now, off[3])
         if waiting and off[5] is None and current["wifi_sleep"] and since >= WIFI_SLEEP_MS:
             off[5] = _wifi_sleep()
+    check_alarm(now)
     for fn in list(_HOOKS):
         try:
             keep = fn(now, waiting)
@@ -1784,7 +1833,7 @@ def _wifi_sleep():
 
 def _wifi_wake(ssid):
     # Rejoin in the background: connect() returns at once and the radio
-    # joins while the apps go on (the title bar says WiFi once it has).
+    # joins while the apps go on (the title bar says Wi-Fi once it has).
     try:
         import network
 
@@ -1808,10 +1857,10 @@ def check_wifi():
     try:
         w = network.WLAN(network.STA_IF)
         if not w.isconnected():
-            print("No WiFi. Connect first.")
+            print("No Wi-Fi: w in the menu joins a network.")
             return False
     except Exception:
-        print("WiFi check error.")
+        print("Wi-Fi check error.")
         return False
     return True
 

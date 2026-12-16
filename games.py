@@ -17,10 +17,11 @@ from pico_utils import screen_off as _screen_off, screen_on as _screen_on
 from pico_utils import sleep_ms as _sleep_ms, speakers_busy as _speakers_busy
 from pico_utils import ticks_add as _ticks_add
 from pico_utils import ticks_diff as _ticks_diff, ticks_ms as _ticks_ms
-from pico_utils import _TICK, _picocalc, _stdin_poll, _terminal, _tick
+from pico_utils import _ALARM, _TICK, _picocalc, _stdin_poll, _terminal, _tick
+from pico_utils import check_alarm as _check_alarm
 from pico_utils import BLACK, BCYAN, BGREEN, BMAGENTA, BRED, BWHITE, BYELLOW, GREY, WHITE
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 
 # (module, name, what it is)
 GAMES = (
@@ -188,6 +189,8 @@ class Pad:
     def poll(self):
         if _TICK[0] is not None:
             _tick()  # music playing in the background: its buffers (dropped if it raises)
+        if _ALARM[0] is not None:
+            _check_alarm(_ticks_ms())  # a countdown left running
         kbd = self.kbd
         if kbd is None:
             key = _poll_key()
