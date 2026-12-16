@@ -286,7 +286,10 @@ def _note_key(key, note, pos):
         (undone if note.get("done") else done)(pos + 1)
 
 
-_KEYS = (("Enter", "read"), ("a", "add"), ("x", "done"), ("d", "delete"), ("c", "clear done"))
+_KEYS = (
+    (("Enter", "read"), ("a", "add"), ("e", "edit"), ("x", "done"), ("q", "back")),
+    (("d", "delete"), ("c", "clear done")),
+)
 _EDIT_FILE = "note_edit.txt"  # the note while the editor has it
 
 

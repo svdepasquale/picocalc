@@ -514,10 +514,10 @@ def test_status_text_battery():
         pu.clock_synced = lambda: False
         pu.utc_offset_hours = lambda: 0
         pu.refresh_status()
-        check("battery labelled", pu.status_text(), "WiFi  Bat 87%+")
+        check("battery labelled", pu.status_text(), "Wi-Fi  Bat 87%+")
         pu.battery = lambda: None
         pu.refresh_status()
-        check("no reading, no battery", pu.status_text(), "WiFi")
+        check("no reading, no battery", pu.status_text(), "Wi-Fi")
     finally:
         pu.battery, pu.wifi_connected, pu.clock_synced, pu.utc_offset_hours = saved
         pu.refresh_status()

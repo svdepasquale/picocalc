@@ -21,11 +21,11 @@ from pico_utils import BLACK, BBLUE, BCYAN, BGREEN, BLUE, BMAGENTA, BRED, BWHITE
 
 
 MODULE_VERSION = "2026-12-16.3"
-LOW_MEMORY = 60000  # below this, idle apps are unloaded before opening another
-# News's digests want more: below this, idle apps go before they load. On the
-# device (2026-12-11) the load kept every text from 265 KB free, went titles
-# only at 163 KB and stopped at 122 KB; with every app loaded 115 KB were left.
-DIGEST_MEMORY = 200000
+# Below this, idle apps are unloaded before one opens. A TLS connection and
+# its buffers are what needs it: with the apps loaded one after the other
+# (device, 2026-12-16) News still fetched its digests from 105 KB free and ran
+# out of memory at 80.
+LOW_MEMORY = 130000
 REFRESH_MS = 30000  # status bar refresh while the menu waits
 WAIT_MS = 1000  # the menu looks at the status this often (a background join)
 READY_MS = [None]  # ticks_ms() when the menu was first drawn
@@ -66,18 +66,25 @@ def _mem_free():
 
 def _unload_idle(keep):
     # Every app module but `keep` and those whose service or tick runs (a new
-    # import of one would be a second copy, its work still running).
+    # import of one would be a second copy, its work still running). One that
+    # holds something of the user's, busy(), goes only if that was not enough.
     work = _background_work()
-    for other in _APP_MODULES:
-        mod = sys.modules.get(other)
-        if other != keep and mod is not None and not _working(mod, work):
-            del sys.modules[other]
-    gc.collect()
+    for busy_too in (False, True):
+        for other in _APP_MODULES:
+            mod = sys.modules.get(other)
+            if other == keep or mod is None or _working(mod, work):
+                continue
+            if busy_too or not (hasattr(mod, "busy") and mod.busy()):
+                del sys.modules[other]
+        mod = None
+        gc.collect()
+        if _mem_free() >= LOW_MEMORY:
+            return
 
 
 def _load(name):
     gc.collect()
-    if name not in sys.modules and _mem_free() < LOW_MEMORY:
+    if _mem_free() < LOW_MEMORY:
         _unload_idle(name)
     return __import__(name)
 
@@ -116,8 +123,6 @@ def _news():
     if n.has_digests():
         # the day's Miniflux digests first; f (or a failed fetch) leads to
         # the feeds and the plain unread list below
-        if _mem_free() < DIGEST_MEMORY:
-            _unload_idle("rss_news")
         key = n.digests()
         if key is None:
             _wait_key()
@@ -391,7 +396,7 @@ _APPS = (
 )
 _KEY_INDEX = dict((app[0], i) for i, app in enumerate(_APPS))
 # Keys without a tile: both are opened from another app too (Settings, Files).
-_SHORTCUTS = {"w": ("WiFi", _wifi), "t": ("Transfer", _transfer)}
+_SHORTCUTS = {"w": ("Wi-Fi", _wifi), "t": ("Transfer", _transfer)}
 _ABOUT = {
     "1": "Your machines, a cluster's gauges and alerts, GitHub's pull requests and checks. Wakes a computer over the network.",
     "2": "Ask Claude (Opus unless you pick another) or a server on your network. Answers appear as they are written.",
@@ -587,13 +592,13 @@ def _start_work():
 
 def _autoconnect():
     # A saved network joins in the background (wifi_manager.start_join): the
-    # menu is up at once, the title bar says WiFi when the link is.
+    # menu is up at once, the title bar says Wi-Fi when the link is.
     if not _settings()["autoconnect"] or _wifi_connected():
         return
     try:
         _load("wifi_manager").start_join()
     except Exception as error:
-        print("WiFi:", _clean(error))
+        print("Wi-Fi:", _clean(error))
 
 
 def run(connect=True):

@@ -476,8 +476,7 @@ def test_news_opens_on_digests():
             return self.result
 
     got = []
-    cases = ((False, None, 0), (True, "q", 1 << 20), (True, "f", 1 << 20), (True, None, 1 << 20), (True, "q", 0))
-    for on, result, free in cases:
+    for on, result in ((False, None), (True, "q"), (True, "f"), (True, None)):
         calls[:] = []
         saved = swap(
             menu,
@@ -485,8 +484,6 @@ def test_news_opens_on_digests():
                 "_load": lambda name: News(on, result),
                 "_choose": lambda title, body, keys: calls.append("chooser"),
                 "_wait_key": lambda *a: calls.append("wait"),
-                "_mem_free": lambda: free,
-                "_unload_idle": lambda keep: calls.append("unload " + keep),
             },
         )
         try:
@@ -497,7 +494,7 @@ def test_news_opens_on_digests():
     check(
         "routes",
         got,
-        [["chooser"], ["digests"], ["digests", "chooser"], ["digests", "wait", "chooser"], ["unload rss_news", "digests"]],
+        [["chooser"], ["digests"], ["digests", "chooser"], ["digests", "wait", "chooser"]],
     )
 
 

@@ -374,6 +374,29 @@ def test_menu_unload_spares_background_work():
             sys.modules.pop(name, None)
 
 
+def test_menu_unloads_the_users_last():
+    import menu
+
+    class Mod:
+        def __init__(self, held):
+            self.busy = lambda: held
+
+    names = ("_t_chat", "_t_idle")
+    got = []
+    for after in (200000, 90000):  # free once the idle one is gone
+        free = [100000, after, after]
+        sys.modules.update({"_t_chat": Mod(True), "_t_idle": Mod(False)})
+        saved = swap(menu, {"_APP_MODULES": names, "_mem_free": lambda: free.pop(0)})
+        try:
+            menu._load("sys")
+            got.append([n in sys.modules for n in names])
+        finally:
+            unswap(menu, saved)
+            for name in names:
+                sys.modules.pop(name, None)
+    check("a chat stays unless it must go", got, [[True, False], [False, False]])
+
+
 def test_go_run_or_imported():
     # Executed rather than imported (mpremote run go.py, r on /go.py in
     # Files), go was never in sys.modules: dropping itself must not raise.

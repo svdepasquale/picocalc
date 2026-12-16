@@ -725,7 +725,7 @@ Quick start (PicoCalc built-in speakers):
 
 Commands:
 - `import synthesizer as sy`
-- `sy.piano()` → interactive keyboard: each key plays at once (r=redraw, q/Esc=exit)
+- `sy.piano()` → interactive keyboard: each key plays at once (↑/↓ volume, +/- octave, t tunes, r=redraw, q/Esc=exit)
 - `sy.tone(hz, ms)` → play frequency in Hz for ms milliseconds
 - `sy.note('C4', ms)` → play note by name (C4, A#5, Db3, -)
 - `sy.seq('C D E F G A B')` → play space-separated note sequence (- or r = rest)

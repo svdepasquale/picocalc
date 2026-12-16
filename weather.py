@@ -10,7 +10,7 @@ from pico_utils import ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
 
 
 CONFIG_FILE = "weather_config.json"
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 API_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 # The geocoder ranks names by this language: with "en" the first hit for
@@ -250,7 +250,7 @@ def show_location():
 # handshake (~20 KB of mbedtls buffers) per screen. report() shows both from
 # one request (the menu uses it); now() fetches REPORT_DAYS days so that a
 # forecast(<= 3) typed within REUSE_MS reuses it, a failed one too (one "No
-# WiFi", not two).
+# Wi-Fi", not two).
 
 REPORT_DAYS = 3  # what now() fetches: a forecast(<= 3) within REUSE_MS needs no request
 REUSE_MS = 5000
@@ -426,6 +426,15 @@ def _sky_icon(code, day=True):
     return icons.CLOUD, WHITE
 
 
+def _draw_sky(gfx, sky, x, y, size=1):
+    import icons
+
+    picture, tint = sky
+    gfx.icon(picture, x, y, tint, size)
+    if picture in (icons.WEATHER, icons.CLOUD_MOON):
+        gfx.icon(icons.PUFF, x, y, WHITE, size)  # the cloud before the sun or the moon
+
+
 def _number(value):
     return value if type(value) in (int, float) else None
 
@@ -444,9 +453,9 @@ def _draw_now(gfx, data):
     now = data["current"]
     daily = data["daily"] if isinstance(data["daily"], dict) else {}
     code = now.get("weathercode", -1)
-    picture, tint = _sky_icon(code, now.get("is_day", 1))
+    sky = _sky_icon(code, now.get("is_day", 1))
     gfx.card(6, 30, 308, 82)
-    gfx.icon(picture, 16, 46, tint, 2)
+    _draw_sky(gfx, sky, 16, 46, 2)
     temp = _number(now.get("temperature"))
     value = int(round(temp)) if temp is not None else None
     x = 78
@@ -460,7 +469,7 @@ def _draw_now(gfx, data):
         gfx.frame(x + 2, 46, 10, 10, BWHITE, BLUE)
     x = 170
     gfx.text(_clip(data["label"], 23), x, 37, GREY)
-    gfx.title(WMO_CODES.get(code, "Code {}".format(code)), x, 51, tint)
+    gfx.title(WMO_CODES.get(code, "Code {}".format(code)), x, 51, sky[1])
     wind = _number(now.get("winddirection"))
     side = _WINDS[int(wind / 45 + 0.5) % 8] if wind is not None else ""
     gfx.text("wind {} km/h {}".format(now.get("windspeed", "?"), side), x, 73, WHITE)
@@ -512,8 +521,7 @@ def _draw_days(gfx, daily):
         except ValueError:
             name = "?"
         gfx.center(name, 208, BWHITE if i == 0 else WHITE, x, 60)
-        picture, tint = _sky_icon(_at(daily, "weathercode", i))
-        gfx.icon(picture, x + 18, 222, tint)
+        _draw_sky(gfx, _sky_icon(_at(daily, "weathercode", i)), x + 18, 222)
         low = gfx.cp(_degrees(_at(daily, "temperature_2m_min", i)))
         high = gfx.cp(_degrees(_at(daily, "temperature_2m_max", i)))
         at = x + (60 - (len(low) + len(high) + 1) * 6) // 2

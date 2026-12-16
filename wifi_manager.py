@@ -29,7 +29,7 @@ MAX_CONNECT_CANDIDATES = 2
 WIFI_MANAGER_VERSION = "2026-12-16.2"
 _NETWORK_MODULE = None
 
-# wlan.status() in words, for the WiFi screen and failed connects: the rp2
+# wlan.status() in words, for the Wi-Fi screen and failed connects: the rp2
 # port's STAT_* values (cyw43 link states), plus 2, joined but no IP yet,
 # which has no STAT_ name. The failures are the negative ones.
 _STATUS_TEXT = {
@@ -200,7 +200,7 @@ def get_connection_status():
 
 def print_connection_status():
     info = get_connection_status()
-    print("WiFi:", _status_text(info["status"]))
+    print("Wi-Fi:", _status_text(info["status"]))
     if info["ssid"]:
         print("SSID:", info["ssid"])
     if info["ifconfig"]:
@@ -259,7 +259,7 @@ def _choose_drawn(networks):
     key, pos = _pu.pick("Choose a network", labels, hints, keys)
     if key not in ("enter", "right"):
         return None
-    _screen_header("WiFi")
+    _screen_header("Wi-Fi")
     print("")
     return networks[pos]
 
@@ -268,12 +268,12 @@ def choose_network(networks):
     """One key picks one of scan_networks()' first nine: its (ssid, rssi,
     auth), or None."""
     if not networks:
-        print("No WiFi networks.")
+        print("No Wi-Fi networks.")
         return None
     if _pu.drawn() is not None:
         return _choose_drawn(networks)
 
-    _screen_header("WiFi Setup")
+    _screen_header("Wi-Fi Setup")
     print("Choose network")
     print("---")
     visible_networks = networks[:MENU_NETWORK_LIMIT]
@@ -441,7 +441,7 @@ _JOIN = {}  # order, names: the pass; ssid, since: the try; round, wait: when to
 def screen():
     """The Wi-Fi app: the link, then connect, saved networks, the router."""
     while True:
-        _screen_header("WiFi")
+        _screen_header("Wi-Fi")
         show_status()
         pairs = (("c", "connect"), ("s", "saved networks"))
         if _sta_wlan().isconnected():
@@ -451,7 +451,7 @@ def screen():
         if key in ("q", "Q", "esc", "eof", "left"):
             return
         if key == "c":
-            _screen_header("WiFi")
+            _screen_header("Wi-Fi")
             print("")
             ac()
             _refresh_status()
@@ -470,7 +470,7 @@ _NTP = [0, 0]  # quiet NTP tries, ticks of the last
 
 def start_join():
     """Join a saved network in the background (pico_utils services): True if
-    a join started. The menu stays usable; the title bar says WiFi once up."""
+    a join started. The menu stays usable; the title bar says Wi-Fi once up."""
     credentials = load_credentials()
     if not credentials:
         return False
@@ -624,7 +624,7 @@ def saved_screen():
         key, pos = _pu.pick("Saved networks", [_clean(name) for name in names], hints, keys, pos or 0)
         if key in ("enter", "right") and pos is not None:
             if names[pos] != here:
-                _screen_header("WiFi")
+                _screen_header("Wi-Fi")
                 print("")
                 if not join(names[pos]):
                     _pu.wait_key()
@@ -707,7 +707,7 @@ def ver():
 
 
 def help():
-    print("-- WiFi Manager --")
+    print("-- Wi-Fi Manager --")
     print("ac()     Auto-connect/prompt")
     print("acs()    Auto-connect silent")
     print("st()     Connection status")

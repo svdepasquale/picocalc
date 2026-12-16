@@ -106,7 +106,7 @@ def sync():
         import network
         w = network.WLAN(network.STA_IF)
         if not w.isconnected():
-            print("No WiFi: w in the menu joins a network.")
+            print("No Wi-Fi: w in the menu joins a network.")
             return False
     except Exception:
         pass
@@ -175,6 +175,11 @@ def timer_start():
     _timer_start = _ticks_ms()
     print("Timer started.")
     return True
+
+
+def busy():
+    """True while the stopwatch runs: the launcher keeps this app loaded."""
+    return _timer_start is not None
 
 
 def timer_stop():

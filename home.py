@@ -386,7 +386,7 @@ class _Screen:
         if self.place:
             pairs = (("Enter", "on/off"), ("-+", "light"), ("0", "all off"))
         else:
-            pairs = (("Enter", "play"), ("<>", "track"), ("-+", "volume"))
+            pairs = (("Enter", "play"), ("←→", "track"), ("-+", "volume"))
         _footer(pairs + (("r", "find"), ("q", "back")))
 
     def printed(self):

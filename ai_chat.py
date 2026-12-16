@@ -62,7 +62,7 @@ EFFORT_LIMITS = {
 MAX_LINE_BYTES = 8192  # one streamed line: a longer one is skipped
 MAX_STREAM_MS = 120000  # a reply that streams longer is stopped (or twice the wait)
 KEY_POLL_MS = 50  # q/Esc while a reply streams
-MODULE_VERSION = "2026-12-16.2"
+MODULE_VERSION = "2026-12-16.3"
 MAX_HISTORY_MESSAGES = 6
 _HISTORY = []
 _MEMORY_ENABLED = True
@@ -346,6 +346,11 @@ def _extract_text(response_json):
             return "\n".join(parts)
 
     return str(content)
+
+
+def busy():
+    """True with a conversation under way: the launcher unloads it last."""
+    return bool(_HISTORY)
 
 
 def _history_append(role, content):

@@ -75,10 +75,10 @@ def ip():
             print("GW:", c[2])
             print("DNS:", c[3])
             return c
-        print("WiFi: off")
+        print("Wi-Fi: off")
         return None
     except Exception:
-        print("No WiFi module")
+        print("No Wi-Fi module")
         return None
 
 
@@ -263,9 +263,9 @@ def info(header=True):
         import network
 
         w = network.WLAN(network.STA_IF)
-        print("WiFi   {}".format(w.ifconfig()[0] if w.isconnected() else "off"))
+        print("Wi-Fi  {}".format(w.ifconfig()[0] if w.isconnected() else "off"))
     except Exception:
-        print("WiFi   n/a")
+        print("Wi-Fi  n/a")
     try:
         import machine
 

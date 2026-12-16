@@ -528,9 +528,9 @@ def status_parts():
 
 
 def status_text():
-    # "12:34  WiFi  Bat 87%", "+" while charging
+    # "12:34  Wi-Fi  Bat 87%", "+" while charging
     clock, wifi, level, extra = status_parts()
-    parts = [part for part in (extra, clock, "WiFi" if wifi else "") if part]
+    parts = [part for part in (extra, clock, "Wi-Fi" if wifi else "") if part]
     if level is not None:
         parts.append("Bat {}%{}".format(level[0], "+" if level[1] else ""))
     return "  ".join(parts)
@@ -1833,7 +1833,7 @@ def _wifi_sleep():
 
 def _wifi_wake(ssid):
     # Rejoin in the background: connect() returns at once and the radio
-    # joins while the apps go on (the title bar says WiFi once it has).
+    # joins while the apps go on (the title bar says Wi-Fi once it has).
     try:
         import network
 
@@ -1857,10 +1857,10 @@ def check_wifi():
     try:
         w = network.WLAN(network.STA_IF)
         if not w.isconnected():
-            print("No WiFi: w in the menu joins a network.")
+            print("No Wi-Fi: w in the menu joins a network.")
             return False
     except Exception:
-        print("WiFi check error.")
+        print("Wi-Fi check error.")
         return False
     return True
 

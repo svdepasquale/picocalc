@@ -293,6 +293,13 @@ def test_music_and_piano():
     saved = swap(gfx, {"light": lambda: True})
     try:
         screen("piano, dark on light", lambda: sy._draw_piano(gfx))
+        played = []
+        real = swap(sy, {"demo": played.append, "_vol": 95, "_select_list": lambda title, names: names.index("Nokia tune")})
+        try:
+            screen("volume and tunes", sy.piano, sy, ("up", "down", "t", "q"))
+            check("the piano's volume and a tune", (sy._vol, played), (90, ["nokia"]))
+        finally:
+            unswap(sy, real)
         check("its white keys are not the darkest colour", sy._INKS[0] != 15, True)
     finally:
         unswap(gfx, saved)

@@ -15,12 +15,13 @@ from pico_utils import (
     wait_key as _wait_key,
     drawn as _drawn,
     footer as _footer,
+    select_list as _select_list,
     BLACK, BLUE, BCYAN, BMAGENTA, BWHITE, GREY, WHITE,
     DISPLAY_WIDTH,
 )
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-16.2"
 
 # ── audio ───────────────────────────────────────
 SAMPLE_RATE = 22050
@@ -563,11 +564,21 @@ def _draw_piano(gfx):
         gfx.title(value, x + (74 - len(value) * 8) // 2, 52, BCYAN if i == 0 else WHITE)
     for letter in _WHITES:
         _draw_key(gfx, letter)
-    keys = [("z-m s-j", "play"), ("+/-", "octave")]
+    keys = [("+/-", "octave"), ("↑↓", "volume"), ("t", "tunes")]
     if not _use_pwm:
         keys.append(("1-4", "wave"))
     _footer(keys + [("q", "back")])
-    gfx.center("volume and tunes: help() in the REPL", 88, GREY)
+
+
+_TUNES = (("elise", "Für Elise"), ("nokia", "Nokia tune"), ("ode", "Ode to Joy"), ("scale", "Scale"), ("twinkle", "Twinkle"))
+
+
+def _tunes():
+    pos = _select_list("Tunes", [title for _, title in _TUNES])
+    if pos is not None:
+        _screen_header(_TUNES[pos][1])
+        print("q stops it")
+        demo(_TUNES[pos][0])
 
 
 def piano():
@@ -591,7 +602,7 @@ def piano():
             print("Out:{} +/-oct (waves: I2S only)".format(out))
         else:
             print("Out:{} +/-oct 1-4wave".format(out))
-        print("q/Esc=quit r=redraw")
+        print("↑↓=volume t=tunes q/Esc=quit r=redraw")
 
     if _use_pwm and _speakers_busy():
         _screen_header("Synth piano")
@@ -618,6 +629,14 @@ def piano():
                 octave(max(_oct - 1, 0))
                 if gfx is not None:
                     _show_piano()
+            elif key in ("up", "down"):
+                print()
+                volume(max(0, min(100, _vol + (10 if key == "up" else -10))))
+                if gfx is not None:
+                    _show_piano()
+            elif key == "t":
+                _tunes()
+                _show_piano()
             elif key in ("1", "2", "3", "4"):
                 print()
                 wave(WAVES[int(key) - 1])
