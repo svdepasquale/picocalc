@@ -3,53 +3,15 @@ try:
 except ImportError:  # on the device tools/test_device.sh puts harness.py in front
     pass
 
-# Host checks for what talks to the house and to the homelab: home (Hue and
-# Sonos), homelab and router, against made-up answers.
+# Host checks for what talks to the house: home (Hue and Sonos) and router,
+# against made-up answers.
 #   python3 tests/test_home.py
 #   micropython tests/test_home.py
 
 import json
 
 import home
-import homelab
 import router
-
-
-class Answer:
-    def __init__(self, data, status=200):
-        self.data = data
-        self.status_code = status
-
-    def json(self):
-        return self.data
-
-    @property
-    def text(self):
-        return self.data
-
-    def close(self):
-        pass
-
-
-class Net:
-    """http_module(): hands out the answers in turn, keeps what was asked."""
-
-    def __init__(self, *answers):
-        self.answers = list(answers)
-        self.asked = []
-
-    def request(self, method, url, **kwargs):
-        self.asked.append((method, url, kwargs))
-        answer = self.answers.pop(0)
-        if isinstance(answer, Exception):
-            raise answer
-        return answer if isinstance(answer, Answer) else Answer(answer)
-
-    def get(self, url, **kwargs):
-        return self.request("GET", url, **kwargs)
-
-    def post(self, url, **kwargs):
-        return self.request("POST", url, **kwargs)
 
 
 HUE = {"host": "10.0.0.3", "user": "key"}
@@ -314,92 +276,6 @@ def test_nothing_to_press():
     check("no room, no error", s.rooms, [])
 
 
-# ── homelab ─────────────────────────────────────
-
-
-def test_stray_keys():
-    # a key held from the launcher does not stop the loading
-    pressed = [" ", "1", "q"]
-    config = {"boxes": [{"host": "a"}, {"host": "b", "port": "x"}], "github": {"token": "t"}}
-    saved = swap(homelab, {"box_up": lambda h, p: True, "_poll_key": lambda: pressed.pop(0), "github": lambda c: (0, [], [], True)})
-    try:
-        screen = homelab._Screen(config, None)
-        check("q does, with the rest there", (screen.look(), sorted(homelab._STATE)), ("q", ["boxes", "github"]))
-        check("a port that is no number", homelab._STATE["boxes"], {0: True, 1: False})
-    finally:
-        homelab._STATE.clear()
-        unswap(homelab, saved)
-
-
-def test_wake_packet():
-    packet = homelab.magic_packet("00:11:22:aa:bb:cc")
-    check("six ff, sixteen addresses", (len(packet), packet[:8]), (102, b"\xff" * 6 + b"\x00\x11"))
-    check("dashes too", homelab.magic_packet("00-11-22-AA-BB-CC"), packet)
-    check("not an address", [homelab.magic_packet(m) for m in ("", "00:11", "zz:11:22:33:44:55")], [None] * 3)
-    check("broadcast", homelab._broadcast("10.0.5.7", "255.255.252.0"), "10.0.7.255")
-
-
-def test_metrics():
-    rows = [{"metric": {"p": str(i)}, "value": [1, v]} for i, v in ((0, "12.5"), (1, "+Inf"), (3, "2"), (4, "NaN"), (9, "1"))]
-    net = Net({"data": {"result": rows}})
-    saved = swap(homelab, {"_http_module": lambda: net})
-    config = {"metrics": {"url": "https://m.example/api/prom/", "user": "1", "token": "t"}}
-    try:
-        check("each in its place", homelab.metrics(config), [12.5, None, None, 2.0, None, None])
-        method, url, kwargs = net.asked[0]
-        check("where", (method, url), ("POST", "https://m.example/api/prom/api/v1/query"))
-        check("the token in a header, not in the address", kwargs["headers"]["Authorization"], "Basic MTp0")
-        check("one query, as a form", (kwargs["data"][:6], "+" in kwargs["data"], " " in kwargs["data"]), ("query=", False, False))
-        net.answers = [Answer("", 401)]
-        try:
-            homelab.metrics(config)
-            got = ""
-        except ValueError as error:
-            got = str(error)
-        check("a refused token is said", got, "the token is refused")
-    finally:
-        unswap(homelab, saved)
-    check("form text", homelab._quote("a b+\xe8"), "a%20b%2B%C3%A8")
-
-
-def _pull(name, state):
-    commits = {"nodes": [{"commit": {"statusCheckRollup": state and {"state": state}}}]}
-    return {"title": "t\x1b[2J", "number": 7, "repository": {"name": name}, "commits": commits}
-
-
-def test_github():
-    def repo(name, state):
-        return {"name": name, "defaultBranchRef": {"target": {"statusCheckRollup": state and {"state": state}}}}
-
-    blind = {"data": {"search": {"issueCount": 1, "nodes": [_pull("one", None)]}, "viewer": {"repositories": {"nodes": [repo("a", None)]}}}}
-    answer = {
-        "data": {
-            "search": {"issueCount": 3, "nodes": [_pull("one", "SUCCESS"), _pull("two", None), {}]},
-            "viewer": {"repositories": {"nodes": [repo("a", "FAILURE"), repo("b", None), {"name": "c", "defaultBranchRef": None}]}},
-        }
-    }
-    hidden = dict(_pull("private", None), commits={"nodes": [None]})  # a commit the token may not read
-    partial = {"errors": [{"message": "not for this token"}], "data": dict(answer["data"], search={"issueCount": 1, "nodes": [hidden]})}
-    net = Net(answer, blind, partial, {"errors": [{"message": "Bad \x1b[2Jthing"}]})
-    saved = swap(homelab, {"_http_module": lambda: net})
-    try:
-        count, pulls, failed, readable = homelab.github({"github": {"token": "t"}})
-        check("counted", (count, failed, readable), (3, ["a"], True))
-        check("no check seen is not all fine", homelab.github({"github": {"token": "t"}})[3], False)
-        half = homelab.github({"github": {"token": "t"}})
-        check("nor is half an answer, and the rest of it stays", (half[3], half[1][0][0], half[1][0][3], half[2]), (False, "private", "", ["a"]))
-        check("the pull requests", [(p[0], p[1], p[3]) for p in pulls], [("one", 7, "SUCCESS"), ("two", 7, "")])
-        check("no control codes from a title", "\x1b" in pulls[0][2], False)
-        try:
-            homelab.github({"github": {"token": "t"}})
-            got = ""
-        except ValueError as error:
-            got = str(error)
-        check("GitHub's own reason", (got[:3], "\x1b" in got), ("Bad", False))
-    finally:
-        unswap(homelab, saved)
-
-
 # ── router ──────────────────────────────────────
 
 
@@ -449,6 +325,18 @@ def test_router():
         router.show()
     finally:
         unswap(router, saved)
+    # a new sync at another speed: all of it drawn again
+    whole = []
+    answers[:] = [(True, 60, "DSL", 8000, 1000), (True, 5, "DSL", 9000, 1000)]
+    traffics[:] = [1, 2]
+    keys[:] = [None, "q"]
+    changed.update({"_draw": lambda g, name, state: whole.append(state[3]), "LINE_TURNS": 1})
+    saved = swap(router, changed)
+    try:
+        check("the state it ends with", router.show()[3], 9000)
+    finally:
+        unswap(router, saved)
+    check("its limits", whole, [8000, 9000])
     check("no answer, then back", drawn, [None, (True, 5, "DSL", 8000, 1000)])
     check("rates", [router.speed(n) for n in (850000, 20700000, 250000000)], ["850 kbit", "20.7 Mbit", "250 Mbit"])
     check("how long", (router.since(93784), router.since(3700)), ("1d 2h", "1h 1m"))

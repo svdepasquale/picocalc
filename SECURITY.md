@@ -31,17 +31,18 @@ In scope:
 
 Out of scope:
 
-- Physical access attacks (the device runs MicroPython on unauthenticated flash)
+- Physical access attacks (the device runs MicroPython on unauthenticated flash). The PIN lock (`lock.py`) is for whoever picks the device up; a USB cable goes past it by design. A way past it with the device's own keys is in scope
 - Issues in upstream MicroPython or in packages frozen in the firmware (`ntptime`, `requests`) — report to the respective projects
 - Wi-Fi credentials stored in plaintext on flash — this is a known limitation of the target hardware and documented behavior
 
 ## Secrets
 
-API keys (Anthropic, Miniflux, a local AI server's) and Wi-Fi credentials are stored in JSON files on the device's flash, readable by anyone with the device and a USB cable. Do not commit these files. Before sharing a device image or giving the device away, wipe `/wifi_credentials.json`, `/ai_config.json` and `/miniflux_config.json` (keys and passwords), and the files that say something about you: `/notes_data.json`, `/weather_config.json` (your place), `/rss_feeds.json`, `/settings.json` (the last network's name), `/keylog.txt` (the key test's log) and the screenshots on the SD card (`/sd/screen_*.bmp`).
+API keys (Anthropic, Miniflux, a local AI server's) and Wi-Fi credentials are stored in JSON files on the device's flash, readable by anyone with the device and a USB cable. Do not commit these files. Before sharing a device image or giving the device away, wipe `/wifi_credentials.json`, `/ai_config.json`, `/miniflux_config.json`, `/homelab_config.json` and `/home_config.json` (keys and passwords), and the files that say something about you: `/notes_data.json`, `/weather_config.json` (your place), `/rss_feeds.json`, `/settings.json` (the last network's name, the lock's PIN as a salted hash that a computer undoes at once), `/keylog.txt` (the key test's log) and the screenshots on the SD card (`/sd/screen_*.bmp`).
 
 What leaves the device, and where it goes:
 
 - AI questions, with the chat memory (the last six messages), go to `api.anthropic.com` with the Anthropic key, or to the server set with `ai.set_endpoint()` with that server's own key; never both.
+- Homelab's tokens go to the metrics server and to GitHub, over checked TLS; the key that switches a machine off goes nowhere (`homelab.ask_box()` signs a number the machine sends once).
 - The Miniflux key goes only to the Miniflux server set with `mf_setup()`; feed requests go to each feed's server; the weather requests (the city you search for, then its coordinates) to Open-Meteo; NTP to `pool.ntp.org`.
 - A key goes to a server on the internet only over TLS checked against the roots in `pico_net.py`, never over plain http, and never on to another server through a redirect. Feeds and weather carry no key and are not checked.
 - The TLS key exchange is classical (ECDHE): the firmware's mbedTLS 3.6 has no post-quantum key exchange. Use keys made for the device alone, scoped and revocable.

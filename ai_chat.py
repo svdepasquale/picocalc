@@ -62,7 +62,7 @@ EFFORT_LIMITS = {
 MAX_LINE_BYTES = 8192  # one streamed line: a longer one is skipped
 MAX_STREAM_MS = 120000  # a reply that streams longer is stopped (or twice the wait)
 KEY_POLL_MS = 50  # q/Esc while a reply streams
-MODULE_VERSION = "2026-12-16.3"
+MODULE_VERSION = "2026-12-18.1"
 MAX_HISTORY_MESSAGES = 6
 _HISTORY = []
 _MEMORY_ENABLED = True
@@ -882,14 +882,19 @@ def _model_name():
 _CHAT_KEYS = (("Enter", "send"), ("\u2191", "read back"), ("Tab", "web"), ("Esc", "back"))
 
 
+def _can_search(config):
+    # Web search is Claude's, and only in a streamed answer
+    return not config.get("endpoint") and bool(config.get("stream", True))
+
+
 def _chat_screen():
     # The header, the keys and the end of the conversation so far
     config = _load_config()
     note = _model_name()
-    if not config.get("endpoint") and config.get("stream", True) and config.get("web"):
+    if _can_search(config) and config.get("web"):
         note += " + web"
     _screen_header("AI chat", True, note)
-    _footer(_CHAT_KEYS)
+    _footer(_CHAT_KEYS if _can_search(config) else _CHAT_KEYS[:2] + _CHAT_KEYS[3:])
     if not _LAST_RESPONSES:
         print(_paint("Type a question; q stops a reply. An empty line", GREY))
         print(_paint("or Esc goes back.", GREY))
@@ -924,8 +929,9 @@ def chat(with_view=False):
                 key, text = prompt
                 if key == "tab":
                     config = _load_config()
-                    config["web"] = not config.get("web")
-                    save_json(CONFIG_FILE, config)
+                    if _can_search(config):
+                        config["web"] = not config.get("web")
+                        save_json(CONFIG_FILE, config)
                 elif _LAST_RESPONSES:
                     _read_back()
                 _chat_screen()

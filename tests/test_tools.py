@@ -255,6 +255,19 @@ def test_app_new():
         write_file(folder + "/Hello.py", "mine")
         check("nor one in capitals: the card takes them as one", apps.new("hello"), None)
         check("a name with nothing in it", apps.new("!!"), None)
+        # the one just written is the one selected, wherever its name puts it
+        picked = []
+        keys = ["n", "q"]
+        more = {"_pick": lambda title, labels, hints, footer, pos: (picked.append(labels[pos]), (keys.pop(0), pos))[1], "_clear_screen": lambda: None}
+        more.update({"_screen_header": lambda *a: None, "_read_line": lambda *a, **k: "Zed", "_edit": lambda path: None})
+        real = apps.discover
+        more["discover"] = lambda: real((folder,))
+        before = swap(apps, more)
+        try:
+            apps.launcher()
+        finally:
+            unswap(apps, before)
+        check("the new one is selected", [name.split("  ")[0] == "Zed" for name in picked], [False, True])
     finally:
         unswap(apps, saved)
         rm_tree(folder)

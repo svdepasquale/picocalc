@@ -21,6 +21,7 @@ from pico_utils import paint as _paint, poll_key as _poll_key, sort_by as _sort_
 from pico_utils import screen_header as _screen_header, ticks_diff as _ticks_diff
 from pico_utils import ticks_add as _ticks_add, ticks_ms as _ticks_ms, wait_key as _wait_key
 from pico_utils import activity as _activity, read_key as _read_key, screen_on as _screen_on
+from pico_utils import picture_lost as _picture_lost, unlocked as _unlocked
 from pico_utils import BCYAN, BLACK, BRED, BWHITE, BYELLOW, GREY, WHITE
 
 try:
@@ -29,7 +30,7 @@ except ImportError:
     import json
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-18.1"
 PORT = 80
 SD_ROOT = "/sd"
 MAX_UPLOAD = 64 * 1024 * 1024
@@ -679,12 +680,7 @@ def _quit_pressed():
     return _poll_key() in _QUIT
 
 
-def _answer(state, question):
-    # The PicoCalc's answer: True for y, False for another key (q/Esc also
-    # close the server), None when none came within ASK_MS. A key counts
-    # only after ASK_QUIET_MS without one (see there).
-    _screen_on()
-    _activity()
+def _draw_question(state, question):
     gfx = _drawn()
     if gfx is not None:
         lines = [(line, BWHITE) for line in _preview_lines(question, 44, 3)]
@@ -692,6 +688,18 @@ def _answer(state, question):
     else:
         _log(state, question + " y/n")
         _draw_log(state)
+
+
+def _answer(state, question):
+    # The PicoCalc's answer: True for y, False for another key (q/Esc also
+    # close the server), None when none came within ASK_MS. A key counts
+    # only after ASK_QUIET_MS without one (see there).
+    _screen_on()
+    _activity()
+    if not _unlocked():
+        return None  # nobody there with the PIN
+    _picture_lost()
+    _draw_question(state, question)
     start = last = _ticks_ms()
     while True:
         left = ASK_MS - _ticks_diff(_ticks_ms(), start)
@@ -702,7 +710,9 @@ def _answer(state, question):
             state["stop"] = ""
             return False
         now = _ticks_ms()
-        if _ticks_diff(now, last) >= ASK_QUIET_MS:
+        if _picture_lost():  # the lock came over it: not an answer to it
+            _draw_question(state, question)
+        elif _ticks_diff(now, last) >= ASK_QUIET_MS:
             return key in ("y", "Y")
         last = now  # typed before the question, or still held
 

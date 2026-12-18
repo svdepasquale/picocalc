@@ -1,5 +1,5 @@
 """Settings: Wi-Fi, the colours, the screen and keyboard lights, the speed,
-when the screen dims and goes off, and switching the PicoCalc off. Values live
+when the screen dims and goes off, the PIN lock, and switching the PicoCalc off. Values live
 in settings.json (pico_utils.settings()); the launcher applies the lights and
 the speed at start: the keyboard MCU and the processor forget them."""
 
@@ -18,7 +18,7 @@ import speed
 import themes
 
 
-MODULE_VERSION = "2026-12-16.3"
+MODULE_VERSION = "2026-12-18.1"
 _QUIT = ("q", "Q", "esc", "eof")
 DIM_CHOICES = (15, 30, 60, 120, 300, 0)  # seconds, 0 (never) last
 SLEEP_CHOICES = (60, 120, 300, 600, 1800, 0)
@@ -34,6 +34,7 @@ _ROWS = (
     ("Screen off after", "sleep_s"),
     ("Wi-Fi at start", "autoconnect"),
     ("Wi-Fi off in standby", "wifi_sleep"),
+    ("PIN lock", "pin"),
     ("Screen off now", "off"),
     ("Switch off", "power"),
 )
@@ -95,6 +96,7 @@ def _hints(state):
         duration(current["sleep_s"]),
         ("switch", current["autoconnect"], "on" if current["autoconnect"] else "off"),
         ("switch", current["wifi_sleep"], "on" if current["wifi_sleep"] else "off"),
+        ("switch", bool(current["pin"]), "on" if current["pin"] else "off"),
         "",
         "",
     ]
@@ -220,6 +222,12 @@ def _wifi():
     wifi_manager.screen()
 
 
+def _lock():
+    import lock
+
+    lock.change()
+
+
 # ── switching off ───────────────────────────────
 
 
@@ -330,6 +338,9 @@ def show():
                 continue
             if name == "mhz":
                 speed_screen()
+                continue
+            if name == "pin":
+                _lock()
                 continue
             state = _change(name, state, 1, True)
         elif key in ("left", "right"):

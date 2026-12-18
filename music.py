@@ -27,7 +27,7 @@ from pico_utils import drawn as _drawn, footer as _footer, preview_lines as _pre
 from pico_utils import BCYAN, BGREEN, BLACK, BLUE, BRED, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-16.2"
+MODULE_VERSION = "2026-12-18.1"
 MUSIC_DIRS = ("/sd/music", "/sd")
 FRAMES = 4096  # samples per DMA buffer: 186 ms at 22,050 Hz
 STEP = 1024  # samples read and converted per pump step
@@ -597,10 +597,22 @@ def _play_ui(p, background=True):
     "prev", "quit" or "back" (b, with `background`: it goes on playing in the
     background)."""
     _FRONT[:] = [True, False]
+    _set_tick(lambda: _held(p))
     try:
         return _play_keys(p, background)
     finally:
+        _set_tick(None)
         _FRONT[0] = False
+
+
+def _held(p):
+    # For while the PIN lock holds the loop below in its poll: the track goes
+    # on, or ends for a countdown that is over (make_way())
+    if not _FRONT[1]:
+        p.pump(2)
+    elif _FRONT[0]:
+        _FRONT[0] = False
+        p.stop()
 
 
 def _play_keys(p, background):
@@ -619,7 +631,7 @@ def _play_keys(p, background):
         if _ticks_diff(now, polled) >= KEY_MS:
             polled = now
             key = _poll_key()
-        if key in _QUIT:
+        if key in _QUIT or _FRONT[1]:
             return "quit"
         if key in ("right", "n"):
             return "next"

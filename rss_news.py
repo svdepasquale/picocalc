@@ -37,7 +37,7 @@ MAX_SUMMARY_CHARS = 480
 DEFAULT_PREVIEW_CHARS = 110
 DEFAULT_ITEMS_PER_FEED = 2
 MAX_FEEDS = 12
-MODULE_VERSION = "2026-12-16.2"
+MODULE_VERSION = "2026-12-18.1"
 
 DEFAULT_FEEDS = [
     {"name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
@@ -1155,6 +1155,7 @@ def _mf_article(entry_id):
         _close(response)
         response = None
         text = _json_text(buf, got, "content")
+        cut = got >= len(buf)
         del buf
         gc.collect()
         blocks = _digest_text(text.split("<")) if text else None
@@ -1162,6 +1163,8 @@ def _mf_article(entry_id):
         if not blocks:
             print("The site gave no text.")
             return None
+        if cut or sum([len(block) for block in blocks]) > MF_DIGEST_CHARS:
+            blocks.append("m(It goes on: the rest is on the site.)")
         return _digest_lines(blocks)
     except MemoryError:
         print("Out of memory.")
@@ -1235,6 +1238,8 @@ def _mf_split(raw, buf, on_entry):
                 length = i = 0
         n = raw.readinto(view[length : min(size, length + MF_READ_BYTES)])
         if not n:
+            if depth > 0:  # the server closed half way: not all of them
+                raise ValueError("the answer is cut short")
             return count
         length += n
         while i < length:
@@ -1451,6 +1456,12 @@ def _topics(config):
     return [str(topic).strip().lower() for topic in topics]
 
 
+def _about(title, topics):
+    # Whether it starts with one of them, and not with a longer word
+    title = title.lower()
+    return any([title.startswith(topic) and not title[len(topic) : len(topic) + 1].isalpha() for topic in topics])
+
+
 def _topic(title):
     # "Tech · 11 dicembre" -> "Tech"
     return title.split("\xb7", 1)[0].strip()
@@ -1468,13 +1479,18 @@ class _Shelf:
         self.items = []
         self.synced = 0
         self.changed = False
+        self.whole = True  # False: the first look was stopped half way
         data = load_json(self.folder + "/index.json")
         if isinstance(data, dict) and isinstance(data.get("items"), list):
+            items = [item for item in data["items"] if isinstance(item, list) and len(item) == 3 and isinstance(item[0], int)]
+            for item in items:
+                item[1] = _clean(str(item[1]))  # a file on the card: anyone's
             if data.get("of") == self.of:
-                self.items = [item for item in data["items"] if isinstance(item, list) and len(item) == 3]
+                self.items = items
+                self.whole = data.get("whole") is not False
                 self.synced = data.get("synced") if isinstance(data.get("synced"), int) else 0
             else:  # another server's or category's
-                self.items = data["items"]
+                self.items = items
                 self._drop(0)
 
     def _path(self, number):
@@ -1491,11 +1507,11 @@ class _Shelf:
     def save(self):
         if not self.changed:
             return
-        self.changed = False
         self._drop(self.most)
         if not _is_dir(self.folder):
             os.mkdir(self.folder)
-        save_json(self.folder + "/index.json", {"of": self.of, "synced": self.synced, "items": self.items})
+        index = {"of": self.of, "synced": self.synced, "whole": self.whole, "items": self.items}
+        self.changed = not save_json(self.folder + "/index.json", index)
 
     def write(self, number, blocks):
         if not _is_dir(self.folder):
@@ -1523,7 +1539,7 @@ class _Shelf:
         # The blocks of one, None when its file is gone
         try:
             with open(self._path(number)) as f:
-                return f.read().rstrip("\n").split("\n")
+                return [_clean(block) for block in f.read().rstrip("\n").split("\n")]
         except (OSError, ValueError):
             return None
 
@@ -1538,13 +1554,18 @@ def _is_dir(path):
 def _digests_fetch(config, requests, cat, shelf):
     # (status, entries read) of the new digests, each on the shelf as it comes
     path = "/v1/entries?category_id={}&order=id".format(cat)
-    grow = bool(shelf.items)
+    # The first time newest first; one stopped half way goes on from its oldest.
+    grow = bool(shelf.items) and shelf.whole
     if grow:
         # oldest first: stopped half way, the next time goes on from there
         path += "&direction=asc&limit=100&after_entry_id={}".format(shelf.items[0][0])
     else:
-        path += "&direction=desc&limit={}".format(min(MF_FIRST, shelf.most))
+        path += "&direction=desc&limit={}".format(max(1, min(MF_FIRST, shelf.most) - len(shelf.items)))
+        if shelf.items:
+            path += "&before_entry_id={}".format(shelf.items[-1][0])
+        shelf.whole = False
     seen = [0]
+    stopped = []
     buf = _buffer(MF_ENTRY_BYTES)  # a MemoryError here comes before any request
     response = None
 
@@ -1560,6 +1581,7 @@ def _digests_fetch(config, requests, cat, shelf):
             print(_clip(digest[1], DISPLAY_WIDTH))
         if _poll_key() in ("q", "Q", "esc"):
             print("Stopped.")
+            stopped.append(True)
             return True
         return False
 
@@ -1570,6 +1592,8 @@ def _digests_fetch(config, requests, cat, shelf):
         status = response.status_code
         if status == 200:
             _mf_split(response.raw, buf, keep)
+            if not stopped:
+                shelf.whole = True
     finally:
         _close(response)
     return status, seen[0]
@@ -1590,6 +1614,7 @@ def _digests_sync(config, shelf):
             cat = _mf_category(config, requests, fresh)
             if cat is None:
                 return None
+            rest = bool(shelf.items) and not shelf.whole
             status, seen = _digests_fetch(config, requests, cat, shelf)
             if status == 401:
                 print("Miniflux: bad API key (not retrying).")
@@ -1597,10 +1622,12 @@ def _digests_sync(config, shelf):
             if status != 200:
                 print("HTTP:", status)
                 return None
+            if rest and shelf.whole:
+                continue  # the older ones are in: now the new ones
             if seen or fresh or shelf.items or not config.get("digest_id"):
                 break
             fresh = True  # nothing under the kept id: the category may be new
-        if _clock_synced():
+        if _clock_synced() and shelf.whole:
             shelf.synced = int(time.time())
             shelf.changed = True
         return len(shelf.items) - before
@@ -1717,7 +1744,7 @@ def digests(show=True):
                         return None
                     _wait_key()
                 pos = 0
-            items = [item for item in shelf.items if not chosen or _topic(item[1]).lower() in chosen]
+            items = [item for item in shelf.items if not chosen or _about(item[1], chosen)]
             topics = []
             for item in items:
                 if _topic(item[1]) not in topics:
@@ -1740,7 +1767,7 @@ def digests(show=True):
             elif key == "d":
                 _digests_done(config, shelf, [items[pos]])
             elif key == "D":
-                _digests_done(config, shelf, [item for item in items if item[2]] or [items[pos]])
+                _digests_done(config, shelf, items)  # read here is not read on the server
             elif key == "t":
                 at = topics.index(topic) + 1 if topic else 0
                 topic = topics[at] if at < len(topics) else None

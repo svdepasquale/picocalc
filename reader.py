@@ -14,7 +14,7 @@ from pico_utils import ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
 from pico_utils import BLUE, GREY
 
 
-MODULE_VERSION = "2026-12-16.2"
+MODULE_VERSION = "2026-12-18.1"
 PIECE = 2048  # bytes wrapped at once: a page of 22 rows is 1,144 characters
 BLOCK = 3 * PIECE  # bytes read from the file at once
 PARAGRAPH = 4 * PIECE  # how far back the start of a paragraph is looked for
@@ -249,10 +249,9 @@ class File:
         if places.get(self.path) == pos or (pos == 0 and self.path not in places):
             return
         for name in list(places):
-            if len(places) < PLACES_MAX:
+            if len(places) < PLACES_MAX or self.path in places:
                 break
-            if name != self.path:
-                del places[name]
+            del places[name]
         places[self.path] = pos
         save_json(PLACES_FILE, places)
 
