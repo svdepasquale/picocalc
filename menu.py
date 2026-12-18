@@ -16,11 +16,11 @@ from pico_utils import HostTakeover as _HostTakeover, wrap_text as _wrap_text
 from pico_utils import apply_settings as _apply_settings, screen_on as _screen_on
 from pico_utils import activity as _activity, background_work as _background_work
 from pico_utils import holds_work as _working
-from pico_utils import settings as _settings, ticks_diff as _ticks_diff, ticks_ms as _ticks_ms
+from pico_utils import _GUARD, settings as _settings, ticks_diff as _ticks_diff, ticks_ms as _ticks_ms
 from pico_utils import BLACK, BBLUE, BCYAN, BGREEN, BLUE, BMAGENTA, BRED, BWHITE, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-16.3"
+MODULE_VERSION = "2026-12-18.1"
 # Below this, idle apps are unloaded before one opens. A TLS connection and
 # its buffers are what needs it: with the apps loaded one after the other
 # (device, 2026-12-16) News still fetched its digests from 105 KB free and ran
@@ -398,7 +398,7 @@ _KEY_INDEX = dict((app[0], i) for i, app in enumerate(_APPS))
 # Keys without a tile: both are opened from another app too (Settings, Files).
 _SHORTCUTS = {"w": ("Wi-Fi", _wifi), "t": ("Transfer", _transfer)}
 _ABOUT = {
-    "1": "Your machines, a cluster's gauges and alerts, GitHub's pull requests and checks. Wakes a computer over the network.",
+    "1": "Your machines, a cluster's gauges and alerts, GitHub's pull requests and checks. Switches a machine on, and off.",
     "2": "Ask Claude (Opus unless you pick another) or a server on your network. Answers appear as they are written.",
     "3": "Digests and unread entries from Miniflux, and your own RSS feeds. The digests stay on the card, to read offline.",
     "4": "Weather now and for the next days from Open-Meteo, for the city you choose.",
@@ -590,6 +590,20 @@ def _start_work():
     return said
 
 
+def _guard():
+    # The PIN lock: on the screen at once at power-on, then each time the
+    # screen comes back from off. Leaving for the REPL and coming back (the
+    # ticks are past the start by then) does not ask again.
+    if not _settings()["pin"]:
+        return
+    try:
+        import lock
+
+        lock.arm(0 <= _ticks_ms() < lock.COLD_START_MS)
+    except Exception as error:
+        print("Lock:", _clean(error))
+
+
 def _autoconnect():
     # A saved network joins in the background (wifi_manager.start_join): the
     # menu is up at once, the title bar says Wi-Fi when the link is.
@@ -611,10 +625,12 @@ def run(connect=True):
     gfx.begin()
     note = ""
     try:
+        _guard()
         _loop(connect, _start_work())
     except _HostTakeover:
         note = " (USB host)"
     finally:
+        _GUARD[0] = None  # before the light: the REPL has no lock
         _screen_on()  # a REPL needs a screen
         if "speed" in sys.modules:
             sys.modules["speed"].settle()  # left on purpose: not a bad start
@@ -627,6 +643,13 @@ def run(connect=True):
 def _loop(connect, said=""):
     if connect:
         _autoconnect()
+    if _GUARD[0] is not None and _GUARD[0].shown:
+        if READY_MS[0] is None:
+            READY_MS[0] = _ticks_ms()
+        try:
+            _read_key(0)  # back once the PIN is in, or the screen off again
+        except KeyboardInterrupt:
+            return
     selected = 0
     hints = _hints()
     redraw = True

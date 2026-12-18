@@ -15,7 +15,7 @@ from pico_utils import ticks_diff as _ticks_diff, ticks_ms as _ticks_ms, wait_ke
 from pico_utils import BCYAN, BGREEN, BLACK, BLUE, BMAGENTA, BWHITE, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-18.1"
 CONFIG_FILE = "home_config.json"
 HUE_FIND_URL = "https://discovery.meethue.com/"  # Philips: the bridges behind this connection
 SONOS_PORT = 1400
@@ -67,6 +67,8 @@ def find_hue():
 
 
 def _hue(hue, path, body=None):
+    if not _private(hue["host"]):  # the key goes in clear
+        raise ValueError("not an address of a home network")
     url = "http://{}/api/{}{}".format(hue["host"], hue["user"], path)
     net = _http_module()
     if body is None:
@@ -262,6 +264,8 @@ def choose_sonos(config):
     print("Looking for a Sonos ...")
     found = []
     for host in find_sonos():
+        if _poll_key() in _QUIT:  # one that does not answer takes seconds
+            return True
         try:
             found.append((speaker_name(host), host, playing(host)[0] == "GROUPED"))
         except (OSError, ValueError):

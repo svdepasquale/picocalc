@@ -9,11 +9,11 @@ from pico_utils import poll_key as _poll_key, sleep_ms as _sleep_ms, title_bar a
 from pico_utils import ticks_add as _ticks_add, screen_header as _screen_header
 from pico_utils import paint as _paint, bar as _bar, block_rows as _block_rows, DISPLAY_WIDTH
 from pico_utils import drawn as _drawn, read_key as _read_key, footer as _footer
-from pico_utils import activity as _activity, screen_on as _screen_on, set_alarm as _set_alarm
+from pico_utils import activity as _activity, screen_on as _screen_on, set_alarm as _set_alarm, unlocked as _unlocked
 from pico_utils import BCYAN, BYELLOW, GREY, GREEN, WHITE, BWHITE, BGREEN, BLACK, BLUE
 
 
-MODULE_VERSION = "2026-12-16.2"
+MODULE_VERSION = "2026-12-18.1"
 NTP_HOST = "pool.ntp.org"
 NTP_TIMEOUT = 5
 MAX_NTP_RETRIES = 2
@@ -321,12 +321,36 @@ def countdown_again():
 def _countdown_drawn(gfx, total, deadline=None):
     # The countdown on its own screen: big digits over a bar that fills.
     # None when a key ended it: q stops it, b leaves it running behind the
-    # other apps.
+    # other apps. It is the alarm of one left running all along, which rings
+    # on time under the PIN lock too and stops the music first.
     _screen_header("Countdown")
     _footer((("b", "keep it running, go back"), ("q", "stop")))
     gfx.center("of " + _fmt_secs(total), 190, GREY)
     if deadline is None:
         deadline = _ticks_add(_ticks_ms(), total * 1000)
+    _LEFT_ON[:] = [deadline, total, None]
+    _set_alarm(deadline, _ring)
+    stays = False
+    try:
+        stays = _count(gfx, total, deadline)
+        if stays:
+            return None
+        if stays is None:
+            gfx.fill_rect(0, 80, gfx.WIDTH, 64, BLACK)
+            gfx.title("TIME!", (gfx.WIDTH - 120) // 2, 88, BYELLOW, 3)
+            if _LEFT_ON[0] is not None:  # the alarm had no time to
+                _ring()
+            _unlocked()  # it woke the screen: the PIN before more is drawn
+            return True
+        return None
+    finally:
+        if not stays:
+            _LEFT_ON[:] = [None, total, None]
+            _set_alarm(None, None)
+
+
+def _count(gfx, total, deadline):
+    # Until the end (None), b (True: it goes on) or q (False)
     shown = None
     while True:
         left_ms = max(0, _ticks_diff(deadline, _ticks_ms()))
@@ -340,18 +364,12 @@ def _countdown_drawn(gfx, total, deadline=None):
             gfx.digits(words, (gfx.WIDTH - len(words) * 32) // 2, 80, color, True)
             gfx.meter(30, 164, 260, (total - left) / total, BCYAN, 10)
         if left_ms <= 0:
-            break
+            return None
         key = _read_key(100)
         if key in ("q", "Q", "esc"):
-            return None
+            return False
         if key == "b":
-            _LEFT_ON[:] = [deadline, total, None]
-            _set_alarm(deadline, _ring)
-            return None
-    gfx.fill_rect(0, 80, gfx.WIDTH, 64, BLACK)
-    gfx.title("TIME!", (gfx.WIDTH - 120) // 2, 88, BYELLOW, 3)
-    _beep()
-    return True
+            return True
 
 
 # ── the clock's screen ──────────────────────────

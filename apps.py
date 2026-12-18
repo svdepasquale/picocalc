@@ -16,7 +16,7 @@ from pico_utils import read_line as _read_line
 from pico_utils import _CONSOLE, GREY
 
 
-MODULE_VERSION = "2026-12-16.2"
+MODULE_VERSION = "2026-12-18.1"
 APP_DIRS = ("/sd/apps", "/apps")
 HEADER = "# picocalc-app:"
 HEADER_LINES = 5  # the header is looked for in the first lines only
@@ -207,13 +207,14 @@ def _new_screen():
     print("")
     name = _read_line("Its name, then Enter: ", max_len=24)
     if not name:
-        return
+        return None
     print("")
     path = new(name)
     if path is None:
         _wait_key()
     else:
         _edit(path)
+    return path
 
 
 def _edit(path):
@@ -226,8 +227,13 @@ def launcher():
     """List the apps; Enter (or the row's number) runs one, e edits it, n
     starts a new one, q goes back."""
     pos = 0
+    edited = None  # its name, so its row, may have changed
     while True:
         found = discover()
+        for i, item in enumerate(found):
+            if item[3] == edited:
+                pos = i
+        edited = None
         if not found:
             _screen_header("Apps")
             print("")
@@ -238,7 +244,7 @@ def launcher():
             print("Or press n to write one here.")
             if _wait_key(keys=(("n", "new"), ("any key", "back"))) != "n":
                 return None
-            _new_screen()
+            edited = _new_screen()
             continue
         labels = []
         hints = []
@@ -249,9 +255,10 @@ def launcher():
         if key in ("enter", "right"):
             run_app(found[pos][3], found[pos][0])
         elif key == "e":
-            _edit(found[pos][3])
+            edited = found[pos][3]
+            _edit(edited)
         elif key == "n":
-            _new_screen()
+            edited = _new_screen()
         elif key in _QUIT:
             _clear_screen()
             return None

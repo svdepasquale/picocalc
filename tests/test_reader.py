@@ -179,6 +179,8 @@ def test_place():
         source.keep(starts[9])
         places = pu.load_json(TMP)
         check("not for ever", (len(places), places["/sd/books/b.txt"]), (reader.PLACES_MAX, starts[9]))
+        source.keep(starts[12])
+        check("another place in one of them: the others stay", len(pu.load_json(TMP)), reader.PLACES_MAX)
         pu.save_json(TMP, {"/sd/books/b.txt": "x"})
         check("a bad place", source.place(), 0)
         source.close()

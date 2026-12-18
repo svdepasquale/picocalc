@@ -19,7 +19,7 @@ DATA_FILE = "notes_data.json"
 MAX_NOTES = 50
 MAX_NOTE_CHARS = 800
 MAX_TITLE_CHARS = 60
-MODULE_VERSION = "2026-12-16.2"
+MODULE_VERSION = "2026-12-18.1"
 
 _NOTES = None
 
@@ -290,6 +290,16 @@ _KEYS = (
     (("Enter", "read"), ("a", "add"), ("e", "edit"), ("x", "done"), ("q", "back")),
     (("d", "delete"), ("c", "clear done")),
 )
+def _there(path):
+    import os
+
+    try:
+        os.stat(path)
+        return True
+    except OSError:
+        return False
+
+
 _EDIT_FILE = "note_edit.txt"  # the note while the editor has it
 
 
@@ -300,18 +310,21 @@ def _edit_screen(pos):
     import files
 
     body = _NOTES[pos].get("b", "")
+    path = _EDIT_FILE
+    while _there(path):  # someone's, or left by a power cut: not ours to overwrite
+        path = path[:-4] + "_" + path[-4:]
     try:
-        with open(_EDIT_FILE, "w") as f:
+        with open(path, "w") as f:
             f.write(body)
-        files.edit(_EDIT_FILE)
-        with open(_EDIT_FILE) as f:
+        files.edit(path)
+        with open(path) as f:
             text = f.read(4 * MAX_NOTE_CHARS).replace("\r", "")
     except (OSError, ValueError) as error:  # ValueError: not UTF-8
         print("Not changed:", error)
         return False
     finally:
         try:
-            os.remove(_EDIT_FILE)
+            os.remove(path)
         except OSError:
             pass
     return True if text.strip() == body.strip() else edit(pos + 1, text)

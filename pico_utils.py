@@ -18,7 +18,7 @@ HTTP_TIMEOUT = 15
 USER_AGENT = "PicoCalc"
 CLOCK_CONFIG_FILE = "clock_config.json"
 MIN_SYNCED_YEAR = 2024
-MODULE_VERSION = "2026-12-16.2"
+MODULE_VERSION = "2026-12-18.1"
 
 _QUIT_KEYS = ("q", "Q", "esc", "eof")
 _ESC_WAIT_MS = 30
@@ -284,7 +284,9 @@ class _ScreenTerm(_IOBase):
                 buf[0] = 3
                 return 1
             con = _CONSOLE[0]
-            if con is not None and con.beam is None:
+            guard = _GUARD[0]
+            locked = guard is not None and guard.shown
+            if con is not None and con.beam is None and not locked:
                 _show_cursor()  # input() reads: the console's cursor
             n = self._term.readinto(buf)
             if n:
@@ -295,6 +297,12 @@ class _ScreenTerm(_IOBase):
                     # key waits: it and the rest of its sequence go
                     screen_on()
                     self._drain(buf)
+                    return None
+                if locked:  # the PIN's: nothing of it reaches input()
+                    byte = buf[0]
+                    if byte == 0x1B:
+                        self._drain(buf)
+                    _guard_key(guard, byte)
                     return None
                 if _DIM[0] is not None:
                     screen_on()
@@ -837,8 +845,9 @@ def _key_byte(timeout_ms=None):
         if since >= SERVICE_MS or since < 0:
             _IDLE[1] = now
             _services(now, timeout_ms != 0)
-        if timeout_ms is not None and ticks_diff(now, start) >= timeout_ms:
-            return None
+        guard = _GUARD[0]
+        if timeout_ms is not None and ticks_diff(now, start) >= timeout_ms and (guard is None or not guard.shown):
+            return None  # under the lock the app waits: it would draw over it
         # the long sleep only where nothing needs feeding: a tick (the music
         # in the background) fills a step every pass, screen off as well as on
         sleep_ms(OFF_POLL_MS if _OFF[0] is not None and _TICK[0] is None else 10)
@@ -919,17 +928,22 @@ def confirm(question, detail="", timeout_ms=None):
     if con is not None:
         import gfx
 
-        lines = [(question, BWHITE)]
+        lines = [(clean(line), BWHITE) for line in wrap_text(question, min(44, DISPLAY_WIDTH))]
         if detail:
-            lines.append((detail, GREY))
-        gfx.box(lines, (("y", "yes"), ("n", "no")), BYELLOW)
-    else:
-        print(question + (" " + detail if detail else "") + " y/n")
-    try:
-        key = read_key(timeout_ms)
-    except KeyboardInterrupt:  # Ctrl+C cancels, as n does
-        key = "esc"
-    return key in ("y", "Y")
+            lines += [(clean(line), GREY) for line in wrap_text(detail, min(44, DISPLAY_WIDTH))]
+        del lines[15:]  # its keys stay on the screen
+    picture_lost()
+    while True:
+        if con is not None:
+            gfx.box(lines, (("y", "yes"), ("n", "no")), BYELLOW)
+        else:
+            print(question + (" " + detail if detail else "") + " y/n")
+        try:
+            key = read_key(timeout_ms)
+        except KeyboardInterrupt:  # Ctrl+C cancels, as n does
+            return False
+        if key is None or not picture_lost():
+            return key in ("y", "Y")
 
 
 def notice(text, detail="", timeout_ms=None):
@@ -1510,6 +1524,7 @@ SETTINGS_DEFAULTS = {
     "theme": "Ink",  # the screen's colours (themes.py)
     "mhz": 150,  # the processor's clock (speed.py), set at start
     "fast_screen": False,  # the panel's refresh at twice its pace (speed.py)
+    "pin": "",  # the lock's PIN, sealed (lock.py); none: no lock
 }
 _SETTINGS = [None]
 
@@ -1615,6 +1630,8 @@ _IDLE = [ticks_ms(), 0]  # ticks of the last key, of the last services run
 _DIM = [None]  # the backlight level to go back to, while dimmed
 _OFF = [None]  # screen off: [palette, backlight, keyboard light, since, unused, network]
 _HOOKS = []  # background services
+_GUARD = [None]  # lock.Guard, while a PIN is set and the launcher runs
+LOCK_OFF_MS = 30000  # the lock on the screen goes off after this long without a key
 _BLACK = bytearray(64)  # 32 palette entries of black
 
 
@@ -1696,7 +1713,16 @@ def _services(now, waiting):
         _IDLE[0] = now
         idle = 0
     off = _OFF[0]
-    if off is None:
+    guard = _GUARD[0]
+    if off is None and guard is not None and guard.shown:
+        if idle >= LOCK_OFF_MS:
+            screen_off()
+        else:
+            try:
+                guard.tick(now)
+            except Exception:  # its clock can wait, the app under it must not fail
+                pass
+    elif off is None:
         if current["sleep_s"] > 0 and idle >= current["sleep_s"] * 1000:
             screen_off()
         elif _DIM[0] is None and current["dim_s"] > 0 and idle >= current["dim_s"] * 1000:
@@ -1723,12 +1749,28 @@ def _awake(byte, now):
         screen_on()
         _drain()
         return False
+    guard = _GUARD[0]
+    if guard is not None and guard.shown:
+        if byte == 0x1B:
+            _drain()  # an arrow's other bytes: page up's has a digit in it
+        _guard_key(guard, byte)
+        return False
     if byte == POWER_KEY:
         screen_off()
         return False
     if _DIM[0] is not None:
         _undim()
     return True
+
+
+def _guard_key(guard, byte):
+    if byte == POWER_KEY:
+        screen_off()
+        return
+    try:
+        guard.key(byte)
+    except Exception:  # out of memory over a digit: the lock stays
+        pass
 
 
 def _drain():
@@ -1784,6 +1826,9 @@ def screen_off():
     if keys:
         keyboard_light(0)
     _OFF[0] = [palette, level, keys, ticks_ms(), False, None]
+    guard = _GUARD[0]
+    if guard is not None and guard.shown:
+        guard.hide()  # under the black: the app goes on, as with no lock
 
 
 def screen_on():
@@ -1794,6 +1839,8 @@ def screen_on():
             _undim()
         return
     _OFF[0] = None
+    if _GUARD[0] is not None and _CONSOLE[0] is not None:
+        _GUARD[0].show()  # before the colours come back
     if off[0] is not None:
         try:
             import picocalcdisplay
@@ -1808,6 +1855,25 @@ def screen_on():
     if off[5]:
         _wifi_wake(off[5])
     _IDLE[0] = ticks_ms()
+
+
+def unlocked():
+    """Wait while the PIN lock has the screen: for an app that wakes it by
+    itself to ask something. False when it went off again, still locked."""
+    if _GUARD[0] is not None and _GUARD[0].shown:
+        _key_byte(0)
+    return _OFF[0] is None
+
+
+def picture_lost():
+    """True, once, after the PIN lock had no memory to keep the screen: a
+    question is not on it any more, so the key that came is no answer to it
+    (confirm() asks again)."""
+    guard = _GUARD[0]
+    if guard is None or guard.shown or not guard.gone:
+        return False
+    guard.gone = False
+    return True
 
 
 def screen_is_off():

@@ -124,6 +124,10 @@ def test_chat():
         ai_chat._LAST_RESPONSES[:] = []
         texts = screen("AI chat, empty", ai_chat.chat, None, ("esc",))
         check("what it searches with", b"opus-5-5 + web" in words(texts), True)
+        kept = []
+        saved.update(swap(ai_chat, {"_load_config": lambda: {"endpoint": "http://10.0.0.2"}, "save_json": lambda *a: kept.append(a)}))
+        texts = screen("AI chat, a server", ai_chat.chat, None, ("tab", "esc"))
+        check("no web there, no key for it", (b"web" in b" ".join(words(texts)), kept), (False, []))
     finally:
         unswap(ai_chat, saved)
         ai_chat._LAST_RESPONSES[:] = []
@@ -502,9 +506,10 @@ def test_home_and_homelab():
         screen("home without rooms", home.show, home, ("down", "q"))
     finally:
         unswap(home, saved)
-    config = {"boxes": [{"name": LONG, "host": "a", "mac": "x"}] * 3, "metrics": {"url": "u"}, "github": {"token": "t"}}
+    power = {"name": LONG, "host": "a", "mac": "x", "off": {"key": "k"}}
+    config = {"boxes": [power, dict(power, off=None), power], "metrics": {"url": "u"}, "github": {"token": "t"}}
     pulls = [(LONG, 12345, LONG, state) for state in ("SUCCESS", "FAILURE", "PENDING", "")]
-    saved = swap(homelab, {"load_json": lambda path: config, "_check_wifi": lambda: True, "box_up": lambda *a: True, "_poll_key": lambda: None})
+    saved = swap(homelab, {"load_json": lambda path: config, "_check_wifi": lambda: True, "box_up": lambda *a: True, "_poll_key": lambda: None, "box_note": lambda box: (LONG, True)})
     real = (homelab.metrics, homelab.github)
     try:
         for values, github in (([100, 75.5, 0, 0, 12, None], (99, pulls, [LONG], True)), ([None] * 6, (0, [], [], False))):
@@ -512,6 +517,11 @@ def test_home_and_homelab():
             homelab.github = lambda c: github
             homelab._STATE.clear()
             screen("homelab", homelab.show, homelab, ("q",))
+            homelab.box_up = lambda *a: False
+            screen("homelab, all off", homelab.show, homelab, ("r", "q"))
+            homelab._STATE["boxes"] = {0: "switching off 119 s", 1: None}
+            screen("homelab, switching", lambda: homelab._Screen(config, gfx).draw(), homelab)
+            homelab.box_up = lambda *a: True
 
         def fails(c):
             raise ValueError(LONG)
@@ -532,6 +542,33 @@ def test_home_and_homelab():
         unswap(router, saved)
 
 
+def test_lock():
+    import lock
+
+    sealed = lock.sealed("12345678")
+    settings = pu._SETTINGS[0]
+    pu._SETTINGS[0] = dict(pu.SETTINGS_DEFAULTS, pin=sealed)
+    saved = swap(lock, {"_clock_synced": lambda: True, "_local_time": lambda: (2026, 9, 30, 20, 58, 0, 2)})
+    try:
+        for lost in (True, False):
+            guard = lock.Guard()
+
+            def typed():
+                guard.show()
+                guard.lost = lost
+                for byte in b"1234567":
+                    guard.key(byte)
+                guard.until = pu.ticks_add(pu.ticks_ms(), 959000)
+                guard.tick(pu.ticks_ms())
+                guard.hide()
+
+            screen("lock", typed)
+            guard.until = None
+    finally:
+        pu._SETTINGS[0] = settings
+        unswap(lock, saved)
+
+
 def test_launcher_tiles():
     import menu
 
@@ -550,7 +587,7 @@ def unload():
     # all of them together do not fit on the device.
     for name in ("menu", "ai_chat", "files", "rss_news", "reader", "weather", "cal", "clock_ntp", "sys_status", "wifi_manager",
                  "transfer", "music", "synthesizer", "games", "snake", "tetris", "space", "notes", "apps", "settings", "speed",
-                 "home", "homelab", "router", "scientific_calc"):
+                 "home", "homelab", "router", "scientific_calc", "lock"):
         sys.modules.pop(name, None)
     gc.collect()
 

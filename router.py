@@ -12,7 +12,7 @@ from pico_utils import screen_header as _screen_header, wait_key as _wait_key
 from pico_utils import BCYAN, BGREEN, BLUE, BRED, BWHITE, BYELLOW, GREY
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-18.1"
 PORT = 49000
 REFRESH_MS = 3000  # how often the router's own figures move
 LINE_TURNS = 20  # the line itself is asked again every so many readings
@@ -190,7 +190,10 @@ def show():
                 seen = line(host)
         except (OSError, ValueError):
             now, seen = (0, 0), None
-        if seen != was:
+        if seen is not None and seen[3:] != state[3:]:  # a new sync, another speed
+            state = seen
+            _draw(gfx, name, state)
+        elif seen != was:
             _draw_state(gfx, name, seen)
 
 

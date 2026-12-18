@@ -70,12 +70,12 @@ def with_pico(body, display=None, keyboard=None, lut=None):
     fake.display = display
     fake.keyboard = keyboard
     saved = (sys.modules.get("picocalc"), sys.modules.get("picocalcdisplay"))
-    saved_state = (pu._SETTINGS[0], pu._IDLE[0], pu._DIM[0], pu._OFF[0], list(pu._HOOKS), pu._TICK[0], pu.SETTINGS_FILE)
+    saved_state = (pu._SETTINGS[0], pu._IDLE[0], pu._DIM[0], pu._OFF[0], list(pu._HOOKS), pu._TICK[0], pu.SETTINGS_FILE, pu._GUARD[0])
     sys.modules["picocalc"] = fake
     if lut is not None:
         sys.modules["picocalcdisplay"] = lut
     pu._HOOKS[:] = []
-    pu._TICK[0] = None
+    pu._TICK[0] = pu._GUARD[0] = None
     pu.SETTINGS_FILE = TMP
     try:
         body(fake)
@@ -87,7 +87,7 @@ def with_pico(body, display=None, keyboard=None, lut=None):
                 sys.modules[name] = module
         pu._SETTINGS[0], pu._IDLE[0], pu._DIM[0], pu._OFF[0] = saved_state[:4]
         pu._HOOKS[:] = saved_state[4]
-        pu._TICK[0], pu.SETTINGS_FILE = saved_state[5:]
+        pu._TICK[0], pu.SETTINGS_FILE, pu._GUARD[0] = saved_state[5:]
         rm_tmp(TMP)
 
 

@@ -434,7 +434,12 @@ def test_note_in_the_editor():
         check("the file is gone", "_tmp_note.txt" in os.listdir(HERE), False)
         note[0]["t"] = "A title"
         text[0] = "other"
+        mine = HERE + "/_tmp_note.txt"
+        write_file(mine, "a file of one's own")
         notes._edit_screen(0)
+        with open(mine) as f:
+            check("a file of that name is left alone", f.read(), "a file of one's own")
+        rm_tmp(mine)
         check("a title of its own stays", (note[0]["t"], note[0]["b"]), ("A title", "other"))
         text[0] = None
         check("left as it was", (notes._edit_screen(0), note[0]["b"]), (True, "other"))

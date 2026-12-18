@@ -198,9 +198,14 @@ def test_caps_and_refusals():
         except ValueError as error:
             got = str(error)
         check("not a chunk", got, "bad chunk")
+        try:
+            got = pico_net.get("http://a.example/").content
+        except ValueError as error:
+            got = str(error)
+        check("cut in a chunk", got, "the answer is cut short")
 
     body = b"5\r\nhello\r\n6;x=y\r\n world\r\n0\r\n\r\n"
-    serve([answer(200, [("Transfer-Encoding", "chunked")], data) for data in (body, body, b"zz\r\n")], chunked)
+    serve([answer(200, [("Transfer-Encoding", "chunked")], data) for data in (body, body, b"zz\r\n", b"8\r\nabc")], chunked)
 
     def big(conns):
         r = pico_net.get("http://a.org/", max_bytes=10)

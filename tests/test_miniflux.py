@@ -251,6 +251,12 @@ def test_digest_split():
     check("title with quotes and brackets", got[1][1], tricky)
     check("title with a dot", got[2][1], "Tre \u00b7 11 dicembre")
     check("unread, its blocks", got[0][2:], (True, _DIGEST_BLOCKS))
+    got = []
+    try:
+        rss_news._mf_split(ChunkRaw(body[: len(body) // 2]), bytearray(4096), lambda v: got.append(1))
+    except ValueError as error:
+        got.append(str(error))
+    check("closed half way: said", got, [1, "the answer is cut short"])
     bad = b'{"entries":[{"id":1,"title":"x" broken},{"id":4,"title":"ok","content":"","status":"read"}]}'
     got = []
     rss_news._mf_split(ChunkRaw(bad), bytearray(512), lambda v: got.append(rss_news._digest_item(v)))
@@ -358,6 +364,43 @@ def test_digests_cut_short():
     _with_miniflux(run, _digest_config())
 
 
+def test_first_look_stopped():
+    def run():
+        config = _digest_config()
+        config["digest_id"] = 12
+        pu.save_json(TMP, config)
+        body = _digest_body([_entry(n, "News \xb7 {}".format(n)) for n in (9, 8, 7)])
+        rest = _digest_body([_entry(n, "News \xb7 {}".format(n)) for n in (8, 7)])
+        req = ScriptedRequests([HttpResponse(200, body), HttpResponse(200, rest), HttpResponse(200, _digest_body([_entry(10, "News \xb7 10")]))])
+        rss_news._http_module = lambda: req
+        keys = ["q"]
+        saved = swap(rss_news, {"_poll_key": lambda: keys.pop(0) if keys else None})
+        try:
+            rss_news._digests_sync(config, rss_news._Shelf(config))
+            shelf = rss_news._Shelf(config)
+            check("stopped after one", ([item[0] for item in shelf.items], shelf.whole, shelf.synced), ([9], False, 0))
+            check("the older ones, then the new", rss_news._digests_sync(config, shelf), 3)
+            check("in order", [item[0] for item in _kept()], [10, 9, 8, 7])
+            check("asked for", [call[1].split("&direction=")[1].split("&limit=")[0] + call[1][call[1].rindex("&") :] for call in req.calls[1:]],
+                  ["desc&before_entry_id=9", "asc&after_entry_id=9"])
+            check("all there", rss_news._Shelf(config).whole, True)
+        finally:
+            unswap(rss_news, saved)
+        data = pu.load_json(SHELF + "/index.json")
+        data["items"].append(["../x", "odd", True])
+        pu.save_json(SHELF + "/index.json", data)
+        check("a name that is no number", len(rss_news._Shelf(config).items), 4)
+        saved = swap(rss_news, {"save_json": lambda *a: False})
+        try:
+            shelf.changed = True
+            shelf.save()
+            check("an index not written is tried again", shelf.changed, True)
+        finally:
+            unswap(rss_news, saved)
+
+    _with_miniflux(run, _digest_config())
+
+
 def test_digest_read():
     import reader
 
@@ -396,6 +439,8 @@ def test_digest_topics():
             check("a new key keeps them", pu.load_json(TMP).get("topics"), ["News", "tech"])
             _shelf((1, "News \u00b7 11", True), (2, "Independent news \u00b7 11", True), (3, "Tech \u00b7 11", False), (4, "News \u00b7 12", True))
             check("those topics only", rss_news.digests(show=False), 3)
+            starts = [rss_news._about(title, ["news"]) for title in ("NEWS: x", "News", "Newsletter", "The news")]
+            check("what it starts with", starts, [True, True, False, False])
             rss_news.mf_topics("Sport")
             check("none of them", (rss_news.digests(show=False), out[-1]), (None, "No digests yet."))
             check("all again", (rss_news.mf_topics(""), "topics" in pu.load_json(TMP), rss_news.digests(show=False)), ([], False, 4))
@@ -428,7 +473,7 @@ def test_digest_list_keys():
         check("opened, then one marked", seen[:4], [("Digests", ["new"] * 3), 3, ("Digests", ["new"] * 3), ("Digests", ["new", "", "new"])])
         check("by topic, then all", [title for title, hints in seen[4:]], ["News", "Tech", "Digests", "Digests"])
         sent = [(call[0], rss_news.json.loads(call[2]["data"])["entry_ids"]) for call in req.calls]
-        check("marked on the server", sent, [("PUT", [2]), ("PUT", [3, 1])])
+        check("marked on the server", sent, [("PUT", [2]), ("PUT", [3, 2, 1])])
         check("and kept so", [item[2] for item in _kept()], [False] * 3)
 
     _with_miniflux(run, _digest_config())
@@ -446,6 +491,9 @@ def test_full_text():
         check("the article", [plain(line) for line in rss_news._mf_article(7)], ["T", "Testo"])
         check("asked, nothing changed there", req.calls[0][:2], ("GET", "https://feed.example/v1/entries/7/fetch-content"))
         check("a site that says no", rss_news._mf_article(7), None)
+        long = "<p>" + "</p><p>".join(["word " * 60] * 60) + "</p>"
+        req.responses.append(HttpResponse(200, _go_json({"content": long})))
+        check("a long one says it is cut", "the rest is" in " ".join([plain(line) for line in rss_news._mf_article(7)[-3:]]), True)
 
     _with_miniflux(run)
 

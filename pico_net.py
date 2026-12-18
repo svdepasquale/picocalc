@@ -27,7 +27,7 @@ except ImportError:
     import json
 
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-18.1"
 USER_AGENT = "PicoCalc"
 TIMEOUT = 15
 MAX_BYTES = 65536  # what .content reads at most
@@ -467,7 +467,9 @@ class _Chunked:
                 self.ended = True
                 return 0
         n = self.raw.readinto(memoryview(buf)[: min(len(buf), self.left)])
-        self.left -= n or 0
+        if not n:
+            raise ValueError("the answer is cut short")
+        self.left -= n
         return n
 
     def read(self, size):

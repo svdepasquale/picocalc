@@ -11,9 +11,11 @@
 #   test_hw.py      synthesizer, clock_ntp, sys_status, tools/stop_refresh.py
 #   test_games.py   the games list and scores, the key pad, Snake, Tetris, Space Raid
 #   test_os.py      pico_utils' OS layer: settings, power, idle
+#   test_lock.py    lock: the PIN, and that no key passes it
 #   test_music.py   music: WAV, conversion, playback on a DMA model, background
 #   test_http.py    pico_net
-#   test_home.py    home (Hue, Sonos), homelab, router
+#   test_home.py    home (Hue, Sonos), router
+#   test_homelab.py homelab
 #   test_speed.py   speed, batlog
 #   test_transfer.py  the transfer server
 #   test_cal.py     the calendar
@@ -223,6 +225,43 @@ class CutRaw:
         buf[:n] = self.data[:n]
         self.data = self.data[n:]
         return n
+
+
+class Answer:
+    def __init__(self, data, status=200):
+        self.data = data
+        self.status_code = status
+
+    def json(self):
+        return self.data
+
+    @property
+    def text(self):
+        return self.data
+
+    def close(self):
+        pass
+
+
+class Net:
+    """http_module(): hands out the answers in turn, keeps what was asked."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.asked = []
+
+    def request(self, method, url, **kwargs):
+        self.asked.append((method, url, kwargs))
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer if isinstance(answer, Answer) else Answer(answer)
+
+    def get(self, url, **kwargs):
+        return self.request("GET", url, **kwargs)
+
+    def post(self, url, **kwargs):
+        return self.request("POST", url, **kwargs)
 
 
 # gfx drawing on a display that records the calls: the gfx and console tests of

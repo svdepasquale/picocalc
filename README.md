@@ -7,12 +7,14 @@ Wi-Fi + AI + RSS/Miniflux + Homelab + Home (Hue, Sonos) + Clock + Calendar + Not
 - power care: the screen dims and then goes off when idle (music keeps
   playing), the power button switches the screen off, Settings switches the
   PicoCalc off; brightness and keyboard light are kept
+- a PIN lock, as on a phone, at power-on and after standby (off until you set
+  a PIN)
 - files from a computer's browser to the SD card over Wi-Fi (~270 KB/s)
 - a file manager (view, edit with the firmware's editor, run, delete), a
   reader for texts of any size that keeps your place in a book, and an Apps
   list that runs any `.py` in `/sd/apps` and lets you write one right there
-- your homelab (machines, cluster gauges, GitHub) and your home (Hue lights,
-  the Sonos speaker) on one screen each
+- your homelab (machines to switch on and off, cluster gauges, GitHub) and
+  your home (Hue lights, the Sonos speaker) on one screen each
 - 150 to 200 MHz on a dial, back to 150 by itself if a start goes wrong
 - single-key navigation (no Enter) in menus, viewers and pagers; arrows work
 - a drawn interface: icons, big digits, cards, gauges and eight colour themes
@@ -32,6 +34,7 @@ Wi-Fi + AI + RSS/Miniflux + Homelab + Home (Hue, Sonos) + Clock + Calendar + Not
 <img src="docs/screens/piano.png" width="24%" alt="Synth piano">
 <img src="docs/screens/reader.png" width="24%" alt="The reader">
 <img src="docs/screens/settings.png" width="24%" alt="Settings">
+<img src="docs/screens/lock.png" width="24%" alt="The PIN lock">
 <img src="docs/screens/speed.png" width="24%" alt="The speed's dial">
 <img src="docs/screens/games.png" width="24%" alt="Games">
 <img src="docs/screens/tetris.png" width="24%" alt="Tetris">
@@ -72,7 +75,8 @@ From the sources instead: "First-time setup" below, or `tools/deploy.sh`.
 - `files.py` → file manager for flash and the SD card
 - `reader.py` → reads texts of any size, up and down, with search and the place kept
 - `apps.py` → runs the `.py` files in `/sd/apps` (or `/apps` on flash), starts and edits them
-- `homelab.py` → machines, Prometheus gauges, GitHub; Wake-on-LAN
+- `homelab.py` → machines (switched on and off), Prometheus gauges, GitHub
+- `lock.py` → the PIN lock
 - `home.py` → Hue rooms and the Sonos speaker
 - `router.py` → the line and its traffic, read from a FRITZ!Box
 - `speed.py` → the processor's clock and the screen's refresh
@@ -94,7 +98,7 @@ From the sources instead: "First-time setup" below, or `tools/deploy.sh`.
 - `synthesizer.py` → tone/note/sequence synthesizer with piano interactive mode
 - `cal.py` → month calendar, ISO weeks, Italian holidays
 - `transfer.py` → Wi-Fi file transfer between a browser and the SD card
-- `settings.py` → lights, dimming and screen-off delays, Wi-Fi at start, switching off
+- `settings.py` → lights, dimming and screen-off delays, Wi-Fi at start, the PIN lock, switching off
 - `pico_net.py` → the toolkit's HTTP client (TLS checked where a key goes)
 
 Firmware: the toolkit runs on ClockworkPi's MicroPython for the PicoCalc. On
@@ -276,7 +280,8 @@ read only); the public address it also offers is neither asked for nor shown.
 ```json
 {
   "boxes": [
-    {"name": "server", "host": "192.168.1.20", "port": 22, "mac": "00:11:22:33:44:55"},
+    {"name": "server", "host": "192.168.1.20", "port": 22, "mac": "00:11:22:33:44:55",
+     "off": {"port": 8765, "key": "..."}},
     {"name": "nas", "host": "192.168.1.30", "port": 445}
   ],
   "metrics": {"url": "https://prometheus.example.com", "user": "", "token": ""},
@@ -284,23 +289,58 @@ read only); the public address it also offers is neither asked for nor shown.
 }
 ```
 
-- **boxes** (two at most): up when something answers on `port` (22 if you
-  leave it out). With a `mac`, `w` wakes the machine over the network
-  (Wake-on-LAN, on the network the PicoCalc is on).
+- **boxes** (two at most): on when something answers on `port` (22 if you
+  leave it out). A machine's card shows the key it takes, so a key is always
+  for the machine it is written on:
+  - with a `mac`, while it does not answer, `w` switches it on (Wake-on-LAN,
+    on the network the PicoCalc is on) and the card counts the seconds until
+    it answers. From another network the packet does not get there, and the
+    card says so instead;
+  - with `off`, while it is on, `o` switches it off, after a `y`. The card
+    also says why it is in use, or how long it has been on when it is idle; a
+    machine in use takes two `y`. This needs a listener of yours on the
+    machine (below).
 - **metrics**: any Prometheus-compatible address, asked once for everything:
   processor, memory and disk as gauges, then alerts, pods down and unhealthy
   apps. For Grafana Cloud use your stack's `.../api/prom` address, the
   numeric user and an access policy token that can only read metrics
   (`metrics:read`). Your own queries go in `"gauges"` and `"counts"`: three
-  `["name", "PromQL"]` each, gauges in percent, counts good at 0.
+  `["name", "PromQL"]` each, gauges in percent, counts good at 0. When a
+  count is not 0, `d` lists what it counted; for a count of your own, add the
+  query of that list as a third text (the labels it leaves are shown).
 - **github**: your open pull requests with their checks, and the repositories
-  whose main branch fails. Use a fine-grained token with read-only access to
-  pull requests, commit statuses, checks and contents, with an expiry.
+  whose main branch fails. Use a fine-grained token with an expiry, for the
+  repositories you want to see only, with read-only access to pull requests,
+  commit statuses and contents (without contents, a private repository shows
+  no checks). Public repositories need no permission.
 - `r` asks again, `p` reads the pull requests' whole titles.
 
-It only reads. The tokens are in plain text on flash like every key here:
-make them for the PicoCalc alone, read-only, and revoke them if it is lost.
-They only go over verified TLS.
+But for `w` and `o` it only reads. The tokens are in plain text on flash like
+every key here: make them for the PicoCalc alone, read-only, and revoke them
+if it is lost. To a server on the internet they only go over verified TLS
+(one at a home address is not checked).
+
+**The listener for `off`.** The PicoCalc has no SSH client, so the machine runs
+a small program of yours that takes one request per connection (on Linux a
+systemd socket with `Accept=yes` starts it), in lines of text:
+
+```
+machine    box 1 NONCE            a random number in hex, new each time
+PicoCalc   COMMAND MAC            HMAC-SHA256(key, "NONCE COMMAND") in hex
+machine    on SECONDS             status: up for so long, then a line
+           - a reason             "- ..." per reason it is in use
+           busy / - a reason      off: in use, not done
+           off                    off, force: shutting down
+           failed                 off, force: it could not
+           refused                the MAC is wrong
+```
+
+`off` must look again whether the machine is in use and say `busy`; `force`
+comes after a second question. The key never travels, and a request heard on
+the network cannot be used again. Use a long random key made for this alone
+(`openssl rand -hex 32`): whoever has the PicoCalc and a USB cable has it, and
+can switch that machine off with it, nothing more. Wake-on-LAN often works
+only after an orderly shutdown, so let the listener ask the system for one.
 
 ## Home
 `h` in the launcher, or `import home; home.show()`: the Sonos speaker on top,
@@ -919,6 +959,19 @@ may not stall a transfer for longer.
 - **Wi-Fi off in standby**: after a minute of screen off in a key wait,
   Wi-Fi goes off too and joins again in the background on wake.
 - **Wi-Fi at start**: the launcher joins a saved network by itself.
+- **PIN lock**: off until you set a PIN of 4 to 8 digits. It is asked for at
+  power-on and each time the screen comes back from off; the last digit is
+  the Enter. Music and the countdown go on under it, and what was on the
+  screen comes back as it was (short of memory, the app draws it again at
+  the next key). Five wrong PINs make it wait 30 seconds, then longer each
+  time (until it is switched off and on). It goes off again after 30 seconds
+  without a key. In the file editor the screen never goes off, so it does not
+  lock there either.
+  It stops whoever picks the PicoCalc up, **not someone with a USB cable**:
+  the REPL and the files on flash, keys and the PIN's hash included, stay
+  open there. So use a PIN that opens nothing else. Forgotten: from a computer,
+  `mpremote resume exec "import pico_utils as u; u.set_setting('pin', '')"`,
+  then switch it off and on.
 - **Switch off**: the keyboard controller switches the PicoCalc off after
   6 seconds. On USB power the Pico itself stays on: it waits for the
   PicoCalc to be switched on again and then restarts.
@@ -949,8 +1002,10 @@ may not stall a transfer for longer.
   escape sequence could otherwise drive the firmware terminal past the
   end of the screen memory and corrupt the SD card.
 - Keys and passwords live in JSON files on flash, readable by anyone with
-  the device and a USB cable (as anything on it). Transfer serves the SD
-  card only, never them.
+  the device and a USB cable (as anything on it), with the PIN lock on too.
+  Transfer serves the SD card only, never them.
+- Homelab's key to switch a machine off never travels: each request is signed
+  with it over a number the machine sends once.
 - The Hue bridge's key is only ever sent to an address of a home network.
 
 ## Startup files on PicoCalc
@@ -994,7 +1049,8 @@ import menu                # menu.run()
 import files               # files.b() files.v(path) files.e(path)
 import reader              # reader.show_file(path)
 import apps                # apps.l() apps.r(path) apps.ls() apps.new(name)
-import homelab             # homelab.s() homelab.wake(mac)
+import homelab             # homelab.s() homelab.wake(mac) homelab.ask_box(box, 'status')
+import lock                # lock.c()
 import home                # home.s()
 import router              # router.s()
 import speed               # speed.apply(200)
