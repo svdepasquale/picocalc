@@ -3,6 +3,7 @@
 #   test_gfx.py     gfx, its console, fonts, icons, themes
 #   test_screens.py the apps' drawn screens: nothing off the screen, the keys
 #   test_net.py     wifi_manager, weather, pico_utils' network helpers
+#   test_standby.py Wi-Fi off in standby and back on waking (pico_utils, wifi_manager)
 #   test_ai.py      ai_chat (Claude and OpenAI-compatible servers)
 #   test_news.py    rss_news (its feeds), notes
 #   test_miniflux.py  rss_news' Miniflux side: unread entries, digests
@@ -262,6 +263,66 @@ class Net:
 
     def post(self, url, **kwargs):
         return self.request("POST", url, **kwargs)
+
+
+# the radio: wifi_manager's tests and the standby's
+
+
+class FakeWlan:
+    # network.WLAN(STA_IF) on cyw43: scan() hands out `items`; connect()
+    # reaches the status `reach` gives that SSID (default: still joining).
+    def __init__(self, items=(), reach=None, up=True, linked=False):
+        self.items = list(items)
+        self.reach = reach or {}
+        self.up = up
+        self.state = 3 if linked else 0
+        self.joins = []
+        self.scans = 0
+
+    def active(self, on=None):
+        if on is None:
+            return self.up
+        self.up = bool(on)
+
+    def scan(self):
+        self.scans += 1
+        return self.items
+
+    def connect(self, ssid, key):
+        self.joins.append((ssid, key))
+        self.state = self.reach.get(ssid, 1)
+
+    def disconnect(self):
+        self.state = 0
+
+    def status(self):
+        return self.state
+
+    def isconnected(self):
+        return self.state == 3
+
+    def ifconfig(self):
+        return ("10.0.0.7", "255.255.255.0", "10.0.0.1", "10.0.0.1")
+
+    def config(self, key):
+        return self.joins[-1][0] if self.joins else ""
+
+
+class FakeNetwork:
+    # the network module of the rp2 port: cyw43 link states as STAT_*
+    STA_IF = 0
+    STAT_IDLE = 0
+    STAT_CONNECTING = 1
+    STAT_GOT_IP = 3
+    STAT_CONNECT_FAIL = -1
+    STAT_NO_AP_FOUND = -2
+    STAT_WRONG_PASSWORD = -3
+
+    def __init__(self, wlan):
+        self.wlan = wlan
+
+    def WLAN(self, interface):
+        return self.wlan
 
 
 # gfx drawing on a display that records the calls: the gfx and console tests of

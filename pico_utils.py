@@ -18,7 +18,7 @@ HTTP_TIMEOUT = 15
 USER_AGENT = "PicoCalc"
 CLOCK_CONFIG_FILE = "clock_config.json"
 MIN_SYNCED_YEAR = 2024
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2026-12-22.1"
 
 _QUIT_KEYS = ("q", "Q", "esc", "eof")
 _ESC_WAIT_MS = 30
@@ -1520,7 +1520,7 @@ SETTINGS_DEFAULTS = {
     "dim_s": 60,  # idle seconds before the screen dims; 0: never
     "sleep_s": 300,  # idle seconds before the screen goes off; 0: never
     "wifi_sleep": True,  # Wi-Fi off after a minute of screen off in a key wait
-    "autoconnect": True,  # the launcher joins a saved network at start
+    "autoconnect": True,  # join a saved network at start, and on waking with no link
     "theme": "Ink",  # the screen's colours (themes.py)
     "mhz": 150,  # the processor's clock (speed.py), set at start
     "fast_screen": False,  # the panel's refresh at twice its pace (speed.py)
@@ -1881,37 +1881,61 @@ def screen_is_off():
 
 
 def _wifi_sleep():
-    # Wi-Fi off for a long screen-off wait: the network to rejoin, or False.
+    # Wi-Fi off for a long screen-off wait: what _wifi_wake() takes. The
+    # network it left; True when there was no link to leave, for any saved one
+    # (after one wake out of reach no later one tried again); None while
+    # wifi_manager is at work (a join, the clock after it): the next pass asks
+    # again.
     try:
         import network
 
+        manager = sys.modules.get("wifi_manager")
+        if manager is not None and holds_work(manager, _HOOKS):
+            return None
         wlan = network.WLAN(network.STA_IF)
         if not wlan.isconnected():
-            return False
+            return settings()["autoconnect"] and bool(load_json(WIFI_CREDENTIALS_FILE))
         ssid = wlan.config("ssid")
         wlan.disconnect()
         wlan.active(False)
         refresh_status()
-        return ssid or False
+        return ssid or True
     except Exception:
         return False
 
 
-def _wifi_wake(ssid):
-    # Rejoin in the background: connect() returns at once and the radio
-    # joins while the apps go on (the title bar says Wi-Fi once it has).
+def _wifi_wake(left):
+    # Rejoin in the background. The network it left is asked from here:
+    # connect() returns at once and the radio joins by itself, also on the way
+    # to the REPL, where no service runs. wifi_manager's join goes on from
+    # that try: more of them, the other saved networks, and refresh_status()
+    # once the link is up.
+    tried = None
     try:
         import network
 
-        password = (load_json(WIFI_CREDENTIALS_FILE) or {}).get(ssid)
-        if password is None:
-            return
-        wlan = network.WLAN(network.STA_IF)
-        wlan.active(True)
-        wlan.connect(ssid, password)
-        refresh_status()
+        password = (load_json(WIFI_CREDENTIALS_FILE) or {}).get(left)
+        if password is not None:
+            wlan = network.WLAN(network.STA_IF)
+            wlan.active(True)
+            wlan.connect(left, password)
+            tried = left
+            refresh_status()
     except Exception:
         pass
+    try:
+        import wifi_manager
+
+        wifi_manager.start_join(tried)
+    except Exception:  # no memory for it: that one try, and word of its link
+        add_service(_link_up)
+
+
+def _link_up(now, waiting):
+    if not wifi_connected():
+        return True
+    refresh_status()
+    return False
 
 
 def check_wifi():

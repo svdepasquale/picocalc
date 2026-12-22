@@ -957,8 +957,10 @@ may not stall a transfer for longer.
 - **Power button**, a short press: the screen goes off at once (if the
   keyboard controller's firmware sends that key: check with System → `k`).
 - **Wi-Fi off in standby**: after a minute of screen off in a key wait,
-  Wi-Fi goes off too and joins again in the background on wake.
-- **Wi-Fi at start**: the launcher joins a saved network by itself.
+  Wi-Fi goes off too and joins again in the background on wake: the network
+  it left first, then the other saved ones.
+- **Wi-Fi at start**: the launcher joins a saved network by itself; so does
+  the wake from such a standby when there was no link before it.
 - **PIN lock**: off until you set a PIN of 4 to 8 digits. It is asked for at
   power-on and each time the screen comes back from off; the last digit is
   the Enter. Music and the countdown go on under it, and what was on the

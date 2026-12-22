@@ -9,7 +9,7 @@ from pico_utils import read_key as _read_key, read_line as _read_line, poll_key 
 from pico_utils import clock_synced as _clock_synced, clean as _clean, save_json as _save_json
 from pico_utils import settings as _settings, set_setting as _set_setting
 from pico_utils import add_service as _add_service, refresh_status as _refresh_status
-from pico_utils import remove_service as _remove_service
+from pico_utils import remove_service as _remove_service, speakers_busy as _speakers_busy
 
 try:
     import ujson as json
@@ -26,7 +26,7 @@ WLAN_WARMUP_MS = 800
 SCAN_RETRY_COUNT = 2
 SCAN_RETRY_DELAY_MS = 1200
 MAX_CONNECT_CANDIDATES = 2
-WIFI_MANAGER_VERSION = "2026-12-16.2"
+WIFI_MANAGER_VERSION = "2026-12-22.1"
 _NETWORK_MODULE = None
 
 # wlan.status() in words, for the Wi-Fi screen and failed connects: the rp2
@@ -135,6 +135,9 @@ def connect_to_wifi(wlan, ssid, password, timeout=CONNECT_TIMEOUT_SECONDS):
     failure or the status at the timeout otherwise (compare it, never test
     its truth: failures are negative). None when q/Esc cancelled."""
     network = _network_module()
+    # the one a wake from standby began too, at the list of networks or at the
+    # password: it would ask for a saved network in the middle of this one
+    stop_join()
 
     if wlan.isconnected():
         wlan.disconnect()
@@ -468,9 +471,11 @@ LAST_JOIN = [None]  # (ticks_ms() when joined, pass) of the last background join
 _NTP = [0, 0]  # quiet NTP tries, ticks of the last
 
 
-def start_join():
+def start_join(tried=None):
     """Join a saved network in the background (pico_utils services): True if
-    a join started. The menu stays usable; the title bar says Wi-Fi once up."""
+    a join started. The menu stays usable; the title bar says Wi-Fi once up.
+    tried: a saved network the caller has just called connect() for, which
+    counts as the first try."""
     credentials = load_credentials()
     if not credentials:
         return False
@@ -485,7 +490,7 @@ def start_join():
         _joined(None)
         return False
     order = sorted(credentials)
-    last = _settings().get("wifi_last")
+    last = tried or _settings().get("wifi_last")
     if last in credentials:
         order.remove(last)
         order.insert(0, last)
@@ -494,7 +499,11 @@ def start_join():
     _JOIN["order"] = list(order)
     _JOIN["round"] = 1
     _JOIN["scan"] = True
-    _JOIN["wait"] = _ticks_add(_ticks_ms(), warm)
+    if tried in credentials:
+        _JOIN["ssid"] = _JOIN["order"].pop(0)
+        _JOIN["since"] = _ticks_ms()
+    else:
+        _JOIN["wait"] = _ticks_add(_ticks_ms(), warm)
     _add_service(_join_service)
     return True
 
@@ -517,10 +526,13 @@ def _join_next(wlan, credentials):
     if _JOIN.get("scan"):
         # One scan first in each pass (~0.7 s): seen on the device, connect()
         # alone answered 'network not found' after one boot in four, pass
-        # after pass, and a connect right after a scan joined in 3 s.
+        # after pass, and a connect right after a scan joined in 3 s. Not over
+        # the music in the background, whose buffers last half that: a wake out
+        # of reach would cut it at every pass.
         _JOIN["scan"] = False
         try:
-            wlan.scan()
+            if not _speakers_busy():
+                wlan.scan()
         except Exception:
             pass
     while _JOIN.get("order"):
@@ -643,7 +655,6 @@ def join(ssid):
     if ssid not in credentials:
         print("Not saved.")
         return False
-    stop_join()
     before = get_connection_status()["ssid"]
     wlan = _sta_wlan(True)
     print("Joining", _clean(ssid), "... (q stops)")
