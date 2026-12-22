@@ -305,16 +305,28 @@ def test_digests_are_kept():
     finally:
         unswap(rss_news, saved)
 
+    gone = b'{"error_message":"invalid category ID"}'  # Miniflux 2.3.6, an id it does not know
+
     def stale():
-        # nothing under the kept id: the category is looked up again
-        config = _digest_config()
-        config["digest_id"] = 5
-        pu.save_json(TMP, config)
-        empty = HttpResponse(200, b'{"total":0,"entries":[]}')
-        req = ScriptedRequests([empty, HttpResponse(200, b'[{"id":30,"title":"Briefs"}]'), HttpResponse(200, first)])
-        rss_news._http_module = lambda: req
-        check("found again", rss_news.digests(show=False), 2)
-        check("new id kept", pu.load_json(TMP).get("digest_id"), 30)
+        # the category made again: its new id is looked up, with digests kept
+        # already or none
+        for answer in ((400, gone), (404, b"{}"), (200, b'{"total":0,"entries":[]}')):
+            for kept in ((), ((4, "News \xb7 4", True),)):
+                if kept and answer[0] == 200:
+                    continue  # nothing new, as on most days
+                rm_tree(SHELF) if rss_news._is_dir(SHELF) else None
+                config = _digest_config()
+                config["digest_id"] = 5
+                pu.save_json(TMP, config)
+                _shelf(*kept)
+                req = ScriptedRequests([HttpResponse(*answer), HttpResponse(200, b'[{"id":30,"title":"Briefs"}]'), HttpResponse(200, first)])
+                rss_news._http_module = lambda: req
+                config = rss_news._mf_config()
+                check("found again after {}".format(answer[0]), rss_news._digests_sync(config, rss_news._Shelf(config)), 2)
+                check("under the new id, kept", ("category_id=30&" in req.calls[2][1], pu.load_json(TMP).get("digest_id")), (True, 30))
+        refused = ScriptedRequests([HttpResponse(400, gone), HttpResponse(200, b'[{"id":30,"title":"Briefs"}]'), HttpResponse(400, gone)])
+        rss_news._http_module = lambda: refused
+        check("refused again: no third time", (rss_news._digests_sync(config, rss_news._Shelf(config)), len(refused.calls)), (None, 3))
 
     _with_miniflux(stale, _digest_config())
 

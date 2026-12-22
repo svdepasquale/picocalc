@@ -37,7 +37,7 @@ MAX_SUMMARY_CHARS = 480
 DEFAULT_PREVIEW_CHARS = 110
 DEFAULT_ITEMS_PER_FEED = 2
 MAX_FEEDS = 12
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2026-12-22.1"
 
 DEFAULT_FEEDS = [
     {"name": "BBC World", "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
@@ -1619,6 +1619,9 @@ def _digests_sync(config, shelf):
             if status == 401:
                 print("Miniflux: bad API key (not retrying).")
                 return None
+            if status in (400, 404) and not fresh:
+                fresh = True  # "invalid category ID": made again, under a new one
+                continue
             if status != 200:
                 print("HTTP:", status)
                 return None
