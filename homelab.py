@@ -28,6 +28,7 @@ BOX_TIMEOUT_S = 2
 FRESH_MS = 120000  # looked at again when older
 LOOK_MS = 5000  # how often it sees whether they are, left open
 MAX_BOXES = 2
+_PARTS = tuple(range(MAX_BOXES)) + ("values", "github")  # what a look asks for
 _QUIT = ("q", "Q", "esc", "eof", "left")
 _STOPS = _QUIT + ("r", "w", "o", "d")
 OFF_PORT = 8765  # where a box's own listener takes the shutdown request
@@ -523,6 +524,7 @@ class _Screen:
         self.values_y = y
         self.github_y = self.values_y + (106 if config.get("metrics") else 0)
         self.old = set()  # what is on the screen and to be asked again
+        self.asked = _ticks_ms()  # when the last look began
 
     def draw(self):
         _screen_header("Homelab", note=_STATE.get("time", ""))
@@ -750,6 +752,7 @@ class _Screen:
         stops it: that key."""
         config = self.config
         old = self.old
+        self.asked = _ticks_ms()
         if again:
             _STATE.clear()
             old.clear()
@@ -837,6 +840,8 @@ def show():
         key = screen.look()
     while True:
         if key is None and _STATE.get("at") is None and _can_ask():
+            if _ticks_diff(_ticks_ms(), screen.asked) >= FRESH_MS:
+                screen.old.update(_PARTS)  # read before a list left open for long
             key = screen.look(False)  # what a key had stopped
         try:
             key = key or _read_key(LOOK_MS)
@@ -847,7 +852,7 @@ def show():
         if key is None:
             # left open, or awake after hours: all of it again, once Wi-Fi is back
             if not _fresh() and _can_ask():
-                screen.old.update(range(MAX_BOXES), ("values", "github"))
+                screen.old.update(_PARTS)
                 _STATE.pop("at", None)
             continue
         pressed, key = key, None

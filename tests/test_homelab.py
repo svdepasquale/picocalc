@@ -295,6 +295,8 @@ def test_stopped_look():
     pressed = []
     state = {"_screen_is_off": False, "_wifi_connected": True}
     waits = []  # what changes at each wait for a key, before the q
+    now = [0]
+    stay = [0]  # how long the list stays open
 
     def read_key(timeout_ms=None):
         if not waits:
@@ -305,6 +307,7 @@ def test_stopped_look():
     def details(screen):
         asked.append("details")
         state["_wifi_connected"] = not waits
+        now[0] += stay[0]
 
     def ask(name, answer):
         return lambda config: asked.append(name) or answer
@@ -318,6 +321,7 @@ def test_stopped_look():
     stubs.update({"load_json": lambda path: config, "_check_wifi": lambda: True, "_drawn": lambda: None, "_read_key": read_key})
     stubs.update({name: lambda name=name: state[name] for name in state})
     stubs["_clock_synced"] = lambda: False  # no time to say then
+    stubs["_ticks_ms"] = lambda: now[0]
     saved = swap(homelab, stubs)
     real = homelab._Screen.details
     homelab._Screen.details = details
@@ -335,6 +339,12 @@ def test_stopped_look():
         waits[:] = [{}, {"_screen_is_off": True, "_wifi_connected": True}, {"_screen_is_off": False}]
         homelab.show()
         check("no Wi-Fi: not before it is back", asked, ["box", "values", "details"] + ["wait"] * 3 + ["box", "values", "github"])
+        homelab._STATE.clear()
+        del asked[:]
+        pressed[:] = ["d", "d"]
+        stay[0] = homelab.FRESH_MS  # what was read before the list is old by now
+        homelab.show()
+        check("a list left open for long: all again", asked, ["box", "values", "details", "box", "values", "github"])
         del asked[:]
         del config["metrics"]
         homelab.show()
