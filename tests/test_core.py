@@ -487,4 +487,19 @@ def test_boot_files():
                 sys.modules[n] = m
 
 
+def test_bug_report_names_each_module_once():
+    # GitHub refuses a form with an option listed twice, and blank issues are off
+    try:
+        with open(HERE + "/../.github/ISSUE_TEMPLATE/bug_report.yml") as f:
+            text = f.read()
+    except OSError:  # the device
+        return
+    options = text.split("options:")[1].split("validations:")[0]
+    options = [line.strip()[2:] for line in options.split("\n") if line.strip()]
+    check("no option twice", [option for option in options if options.count(option) > 1], [])
+    named = " ".join(options).split()
+    modules = [name[:-3] for name in os.listdir(HERE + "/..") if name.endswith(".py")]
+    check("every module, once", sorted([name for name in modules if named.count(name) != 1]), [])
+
+
 run(globals())

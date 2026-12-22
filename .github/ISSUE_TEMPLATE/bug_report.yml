@@ -22,11 +22,14 @@ body:
       label: Affected module
       options:
         - pico_utils
-        - gfx / gfx_native
+        - gfx / gfx_native / fonts / digits / icons / themes
         - pico_net
         - wifi_manager
         - ai_chat
         - rss_news
+        - reader
+        - homelab
+        - home / router
         - clock_ntp
         - notes
         - weather
@@ -41,13 +44,8 @@ body:
         - games / snake / tetris / space
         - cal
         - settings
-        - transfer
-        - games
-        - snake
-        - tetris
-        - space
-        - settings
-        - cal
+        - lock
+        - speed / batlog
         - transfer
         - multiple / not sure
     validations:
