@@ -601,7 +601,10 @@ Full command list:
 - `c.ver()` / `c.help()` / `c.h()`
 
 ## Notes / Todo
-Persistent notes stored in `notes_data.json` on flash. Max 50 notes.
+Persistent notes stored in `notes_data.json` on flash. Max 50 notes, of 800
+characters each. What is longer is cut and says so, except in the editor: the
+note then stays as it was and the text is left in `note_edit.txt`. Shorten it
+from Files, then `t.edit(1, open('note_edit.txt').read())` puts it in note 1.
 Timestamps use local time (the `c.set_utc_offset()` value) and stay blank
 until the clock is set with `c.sync()`.
 

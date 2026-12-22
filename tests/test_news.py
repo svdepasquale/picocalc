@@ -443,16 +443,32 @@ def test_note_in_the_editor():
         check("a title of its own stays", (note[0]["t"], note[0]["b"]), ("A title", "other"))
         text[0] = None
         check("left as it was", (notes._edit_screen(0), note[0]["b"]), (True, "other"))
-        text[0] = "y" * 900
-        waited = []
-        real_wait = notes._wait_key
-        notes._wait_key = lambda *a: waited.append(1)
+        waited, said = [], []
+        quiet = swap(notes, {"_wait_key": lambda *a: waited.append(1), "print": lambda *a: said.append(" ".join([str(x) for x in a]))})
         try:
-            notes._act("e", 0)
+            for size in (900, 5000):  # more than the note could read back
+                text[0] = "y" * size
+                notes._act("e", 0)
+                check("too long: the note as it was", note[0]["b"], "other")
+                check("how long, and where the text is", [str(size) in said[0], "800" in said[0], mine in said[1], waited], [True, True, True, [1]])
+                with open(mine) as f:
+                    check("all of it", f.read(), text[0])
+                text[0] = "z" * notes.MAX_NOTE_CHARS
+                del waited[:]
+                notes._act("e", 0)
+                check("the longest that fits: nothing to say", (note[0]["b"], waited), (text[0], []))
+                with open(mine) as f:
+                    check("the long one is still there", len(f.read()), size)
+                rm_tmp(mine)
+                check("no other file left", [n for n in os.listdir(HERE) if n.startswith("_tmp_note")], [])
+                note[0]["b"] = "other"
+                del said[:]
+            note[0]["b"] = "w" * 900  # one from before the limit
+            text[0] = None
+            check("a long one not touched", (notes._edit_screen(0), said), (True, []))
+            note[0]["b"] = "other"
         finally:
-            notes._wait_key = real_wait
-        check("a note that was cut waits to say so", (len(note[0]["b"]), waited), (notes.MAX_NOTE_CHARS, [1]))
-        note[0]["b"] = "other"
+            unswap(notes, quiet)
         text[0] = ""
         check("never empty", (notes._edit_screen(0), note[0]["b"]), (False, "other"))
     finally:

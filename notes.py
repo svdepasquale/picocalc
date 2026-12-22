@@ -19,7 +19,7 @@ DATA_FILE = "notes_data.json"
 MAX_NOTES = 50
 MAX_NOTE_CHARS = 800
 MAX_TITLE_CHARS = 60
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2026-12-22.1"
 
 _NOTES = None
 
@@ -304,7 +304,8 @@ _EDIT_FILE = "note_edit.txt"  # the note while the editor has it
 
 
 def _edit_screen(pos):
-    # In the firmware's editor, through a file: True once changed
+    # In the firmware's editor, through a file: True once changed. A text too
+    # long for a note stays in the file.
     import os
 
     import files
@@ -313,21 +314,33 @@ def _edit_screen(pos):
     path = _EDIT_FILE
     while _there(path):  # someone's, or left by a power cut: not ours to overwrite
         path = path[:-4] + "_" + path[-4:]
+    size = 0
     try:
         with open(path, "w") as f:
             f.write(body)
         files.edit(path)
         with open(path) as f:
-            text = f.read(4 * MAX_NOTE_CHARS).replace("\r", "")
+            text = f.read(4 * MAX_NOTE_CHARS).replace("\r", "").strip()
+            more = f.read(512)
+            if text != body.strip() or more:
+                size = len(text)
+            while more:
+                size += len(more)
+                more = f.read(512)
     except (OSError, ValueError) as error:  # ValueError: not UTF-8
         print("Not changed:", error)
         return False
     finally:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
-    return True if text.strip() == body.strip() else edit(pos + 1, text)
+        if size <= MAX_NOTE_CHARS:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    if size > MAX_NOTE_CHARS:
+        print("Too long: {} characters, a note holds {}.".format(size, MAX_NOTE_CHARS))
+        print("Not changed: the text is in", path)
+        return False
+    return True if text == body.strip() else edit(pos + 1, text)
 
 
 def _read(pos):
@@ -349,8 +362,7 @@ def _act(key, pos):
     if key == "x":
         ok = (undone if note.get("done") else done)(pos + 1)
     elif key == "e":
-        # a cut note says so: read it before the list comes back
-        ok = _edit_screen(pos) and len(note.get("b", "")) < MAX_NOTE_CHARS
+        ok = _edit_screen(pos)
     elif key == "d" and _confirm("Delete this note?", _clip(note.get("t", "?"), 40)):
         ok = rm(pos + 1)
     if not ok:
