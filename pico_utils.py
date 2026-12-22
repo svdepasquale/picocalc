@@ -304,6 +304,9 @@ class _ScreenTerm(_IOBase):
                         self._drain(buf)
                     _guard_key(guard, byte)
                     return None
+                if con is not None and buf[0] == POWER_KEY:
+                    screen_off()
+                    return None
                 if _DIM[0] is not None:
                     screen_on()
             elif con is not None:

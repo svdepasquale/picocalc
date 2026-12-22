@@ -449,6 +449,17 @@ def test_input_waits_do_the_idle_work():
         pu._OFF[0] = [None, None, None, pu.ticks_ms(), False, None]
         term = pu._ScreenTerm(QuietTerm(b"\x1b[A"))
         check("the arrow that wakes the screen goes whole", (term.readinto(buf), pu.screen_is_off(), term._term.keys), (None, False, []))
+        power = bytes((pu.POWER_KEY,))
+        term = pu._ScreenTerm(QuietTerm(power))
+        check("the power button: off, no byte for input()", (term.readinto(buf), pu.screen_is_off()), (None, True))
+        pu.screen_on()
+        pu._DIM[0] = 0
+        term = pu._ScreenTerm(QuietTerm(power))
+        check("dimmed too", (term.readinto(buf), pu.screen_is_off(), pu._DIM[0]), (None, True, None))
+        pu.screen_on()
+        pu._CONSOLE[0] = None
+        term = pu._ScreenTerm(QuietTerm(power))
+        check("at the REPL it is a byte like the others", (term.readinto(buf), pu.screen_is_off()), (1, False))
 
     try:
         with_pico(body)
