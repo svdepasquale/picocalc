@@ -210,6 +210,83 @@ def test_pad_without_keyboard():
         unswap(games, saved)
 
 
+class HeldKey(FakeKbd):
+    # a key held down from 0 to `up` ms, sent again as the MCU does (pressed,
+    # every 100 ms after 300), then `later` pressed once at 9 s
+    def __init__(self, code, up, later):
+        FakeKbd.__init__(self)
+        self.now = 0
+        self.due = [(0, 1, code)] + [(t, 1, code) for t in range(300, up, 100)]
+        self.due += [(up, 3, code), (9000, 1, later)]
+
+    def sleep(self, ms):
+        self.now += ms
+
+    def read_reg16(self, reg):
+        while self.due and self.due[0][0] <= self.now:
+            self.events.append(self.due.pop(0)[1:])
+        return FakeKbd.read_reg16(self, reg)
+
+    def read_key(self):
+        # as pico_utils' own, through the driver: presses only
+        while True:
+            while self.read_reg16(0x04)[0]:
+                state, code = self.read_reg16(0x09)
+                if state == 1:
+                    return "enter" if code == 0x0A else chr(code)
+            self.sleep(10)
+
+
+def _boxed(code, up, later, body, sound=True):
+    # body(pad, sound) with the box's keys on that keyboard: its answer,
+    # whether it waited for `later`, and when the screen went off
+    kbd = HeldKey(code, up, later)
+    names = {
+        "_picocalc": lambda name: kbd,
+        "_terminal": lambda: object(),
+        "_stdin_poll": lambda: FakePoll(),
+        "_read_key": kbd.read_key,
+        "_sleep_ms": kbd.sleep,
+        "_screen_off": lambda: off.append(kbd.now),
+        "_speakers_busy": lambda: not sound,
+    }
+    got, off = [], []
+
+    def drawn(fake, vt):
+        saved = swap(games, names)
+        try:
+            pad = games.Pad()
+            pad.poll()
+            got.append(body(pad, games.Sound()))
+        finally:
+            unswap(games, saved)
+
+    with_store(lambda: with_display(drawn))
+    return got[0], kbd.now >= 9000, off
+
+
+def test_a_held_key_does_not_answer_a_box():
+    over = lambda pad, sound: games.game_over(pad, sound, 5, 9, False)
+    for sound in (True, False):
+        for up in (100, 900, 2000):
+            check("fire held into the score box", _boxed(0x20, up, ord("q"), over, sound), (False, True, []))
+    for code, later, want in ((ord("q"), 0x0A, True), (ord("p"), ord("q"), False), (0x20, ord("q"), False)):
+        for up in (100, 400, 1500):
+            check("held into the pause box", _boxed(code, up, later, games.pause), (want, True, []))
+    power = lambda pad, sound: games.pause(pad, sound, "power")
+    check("nor wakes the screen the power key put off", _boxed(0x20, 1500, 0x0A, power), (True, True, [1500]))
+    kbd = HeldKey(ord("p"), 60000, 0x0A)
+    pad = games.Pad()
+    pad.kbd = kbd
+    pad.poll()
+    saved = swap(games, {"_sleep_ms": kbd.sleep})
+    try:
+        games._let_go(pad)
+    finally:
+        unswap(games, saved)
+    check("a release that never comes ends the wait", (kbd.now, pad.held), (3000, set()))
+
+
 # ── sound ───────────────────────────────────────
 
 

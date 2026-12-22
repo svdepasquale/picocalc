@@ -21,7 +21,7 @@ from pico_utils import _ALARM, _TICK, _picocalc, _stdin_poll, _terminal, _tick
 from pico_utils import check_alarm as _check_alarm
 from pico_utils import BLACK, BCYAN, BGREEN, BMAGENTA, BRED, BWHITE, BYELLOW, GREY, WHITE
 
-MODULE_VERSION = "2026-12-16.2"
+MODULE_VERSION = "2026-12-22.1"
 
 # (module, name, what it is)
 GAMES = (
@@ -362,12 +362,24 @@ _RESUME = ("enter", " ", "p", "P")
 _LEAVE = ("q", "Q", "esc", "eof", "backspace")
 
 
+def _let_go(pad):
+    # Before read_key() takes over, wait for what is held to be let go: the
+    # driver gives a held key again and again, and the fire key (or the p that
+    # paused) answered the box. About 3 s at most: a release can get lost.
+    for _ in range(150):
+        pad.poll()
+        if not pad.held:
+            break
+        _sleep_ms(20)
+    pad.clear()
+
+
 def pause(pad, sound, key=None):
     """The pause box (the power button also switches the screen off). True:
     play on (the caller redraws), False: quit."""
     sound.quiet()
-    pad.clear()
     gfx.box((("Paused", BYELLOW),), (("Enter", "play"), ("m", "sound"), ("q", "quit")))
+    _let_go(pad)
     if key == "power":
         _screen_off()  # the key that wakes it does nothing else
     while True:
@@ -385,7 +397,6 @@ def pause(pad, sound, key=None):
 
 def game_over(pad, sound, score, best_score, new_best, extra=None):
     """Score box after a game: True plays again, False leaves."""
-    pad.clear()
     sound.quiet()
     lines = [("Game over", BRED), ("Score {}".format(score), WHITE)]
     if extra:
@@ -399,6 +410,7 @@ def game_over(pad, sound, score, best_score, new_best, extra=None):
         sound.tune(((523, 90), (659, 90), (784, 90), (1047, 180)))
     else:
         sound.tune(((392, 120), (330, 120), (262, 220)))
+    _let_go(pad)
     while True:
         try:
             key = _read_key()
