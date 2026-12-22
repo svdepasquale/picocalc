@@ -503,7 +503,7 @@ RSS command list:
 
 ### Miniflux
 Read the unread entries of your own Miniflux in the same viewer:
-- `n.mf_setup('https://feed.example.com', 'API-KEY')` → save server + key (run again with a new key, `mf_topics()` and the digest count stay)
+- `n.mf_setup('https://feed.example.com', 'API-KEY')` → save server + key (run again with a new key, `mf_topics()` and the digest category stay)
 - `n.mf()` → fetch the 3 newest unread entries, then `n.view(1)`
 - `n.mf_done()` → mark the fetched entries as read on the server
 
@@ -518,7 +518,8 @@ If a Miniflux category collects digests (one long entry per topic, written
 by a summarizer: an overview, sections, headlines with their source and a
 paragraph each), News opens on them:
 - `n.mf_setup('https://feed.example.com', 'API-KEY', 'Digests')` → the
-  category's title (any case); its id is looked up once and kept
+  category's title (any case); its id is looked up once and kept. `''` in its
+  place takes it off
 - `n.digests()` → the digests kept on the card, the newest first: ↑/↓
   choose, Enter reads one (`n` in it goes to the next), `d` marks it read on
   the server, `D` all of them, `t` shows one topic only, `r` looks for new

@@ -853,7 +853,8 @@ def view(index=1):
 def mf_setup(url, token, digest=None):
     """mf_setup('https://feed.example.com', 'API-KEY'): use a dedicated key.
     digest: the title of a category of daily digests (one entry per topic,
-    e.g. 'Digests'): News then opens on them."""
+    e.g. 'Digests'): News then opens on them. Left out, a new key for the same
+    server keeps the one there was; '' takes it off."""
     base = _normalize_url(url).rstrip("/")
     key = str(token).strip()
     if base == "" or key == "":
@@ -864,11 +865,17 @@ def mf_setup(url, token, digest=None):
     if isinstance(old, dict):
         if "topics" in old:  # a new key keeps mf_topics()
             config["topics"] = old["topics"]
+        if digest is None and old.get("url") == base:
+            digest = old.get("digest")
     if digest:
         config["digest"] = str(digest).strip()
     if not save_json(MF_CONFIG_FILE, config):
         return False
     print("Miniflux:", _clip(base, 40))
+    if config.get("digest"):
+        print("Digests from:", _clip(_clean(config["digest"]), 30))
+    else:
+        print("No digest category.")
     return True
 
 

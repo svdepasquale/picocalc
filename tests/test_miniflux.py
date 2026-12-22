@@ -515,6 +515,22 @@ def test_mf_setup_digest():
         check("saved", rss_news.mf_setup("https://feed.example/", "k2", "Briefs"), True)
         check("config", pu.load_json(TMP), {"url": "https://feed.example", "token": "k2", "digest": "Briefs"})
         check("null title shows nothing", rss_news._mf_items({"entries": [{"title": None, "url": None}]})[0]["title"], "")
+        out = []
+        rss_news.print = lambda *a, **k: out.append(" ".join(str(x) for x in a))
+        try:
+            config = rss_news._mf_config()
+            config.update({"digest_id": 12, "topics": ["News"]})
+            pu.save_json(TMP, config)
+            check("a new key", (rss_news.mf_setup("https://feed.example", "k3"), rss_news.has_digests()), (True, True))
+            check("keeps the category and the topics, not the id", pu.load_json(TMP), {"url": "https://feed.example", "token": "k3", "digest": "Briefs", "topics": ["News"]})
+            check("says it", out[-1], "Digests from: Briefs")
+            rss_news.mf_setup("https://feed.example", "k3", "")
+            check("'' takes it off", (rss_news.has_digests(), out[-1]), (False, "No digest category."))
+            rss_news.mf_setup("https://feed.example", "k3", "Briefs")
+            rss_news.mf_setup("https://other.example", "k4")
+            check("another server's is not this one's", pu.load_json(TMP), {"url": "https://other.example", "token": "k4", "topics": ["News"]})
+        finally:
+            del rss_news.print
 
     _with_miniflux(run)
 
