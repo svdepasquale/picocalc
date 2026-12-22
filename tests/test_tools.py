@@ -491,6 +491,46 @@ def test_files_view():
         rm_tree(folder)
 
 
+def test_files_plays_a_wav():
+    import files
+    import music
+
+    folder = HERE + "/_tmp_files"
+    rm_tree(folder)
+    os.mkdir(folder)
+    done = []
+    said = []
+    fails = []
+
+    def play_file(path, name):
+        done.append((path.rsplit("/", 1)[-1], name))
+        if fails:
+            raise fails.pop(0)
+        return "end"
+
+    saved_music = swap(music, {"play_file": play_file, "background_stop": lambda: done.append("quiet")})
+    saved = swap(files, {"print": lambda *args, **kw: said.append(args[0]), "_wait_key": lambda: said.append("key"), "_screen_header": lambda *a: None})
+    try:
+        for name in ("a.wav", "B.WAV", "c.mp3"):
+            with open(folder + "/" + name, "wb") as f:
+                f.write(b"RIFF" + bytes(60))
+        check("played", files.view(folder + "/a.wav"), True)
+        check("the background makes way first; nothing to say", (done, said), (["quiet", ("a.wav", "a.wav")], []))
+        check("in capitals too", (files.view(folder + "/B.WAV"), done[-1]), (True, ("B.WAV", "B.WAV")))
+        fails[:] = [ValueError("not PCM"), OSError(5), MemoryError("no room")]
+        check("one it can't play stays in Files", [files.view(folder + "/a.wav") for _ in range(3)], [False] * 3)
+        check("and says why", [line for line in said if line], ["Can't play: not PCM", "key", "Can't play: " + str(OSError(5)), "key", "Can't play: no room", "key"])
+        del said[:]
+        check("other sounds are binary files", (files.view(folder + "/c.mp3"), said[-2:]), (False, ["Binary file, 64B.", "key"]))
+        del done[:]
+        music.play("/sd/x\x1b[2J.wav")
+        check("a name from the card is cleaned", done, [("x\x1b[2J.wav", "x[2J.wav")])
+    finally:
+        unswap(files, saved)
+        unswap(music, saved_music)
+        rm_tree(folder)
+
+
 def test_files_flash_root():
     # the toolkit's own files are one row; the card comes first
     import files

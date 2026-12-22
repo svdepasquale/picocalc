@@ -71,7 +71,7 @@ All `.py` files **must** stay in the root directory — MicroPython on the Pico 
 | `go.py` | `import go` opens the launcher | No | No |
 | `main.py` | Opens the launcher at boot (firmwares without a frozen `main.py`) | No | No |
 | `default_style.py` | Boot hook: opens the launcher at power-on on the official firmware | No | No |
-| `files.py` | File manager: view, edit (firmware's pye), run, delete | No | No |
+| `files.py` | File manager: view, play a WAV, edit (firmware's pye), run, delete | No | No |
 | `apps.py` | Lists, runs, starts and edits `.py` apps in `/sd/apps` (or `/apps`) | No | No |
 | `games.py` | The Games list; best scores in `/sd/games.json`; `Pad` (the keyboard MCU's FIFO: held keys), `Sound`, `Screen`, pause and score boxes | No | Yes (keyboard MCU, speakers) |
 | `snake.py` | Snake | No | Yes (display) |

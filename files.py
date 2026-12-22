@@ -1,7 +1,7 @@
 """Files: the SD card (/sd) first, then the flash (/) with the toolkit's own
-files behind one row; read texts and books (reader.py), edit with the
-firmware's editor (pye), run .py files, make files and folders, delete, and
-exchange files with a computer (transfer.py).
+files behind one row; read texts and books (reader.py), play a .wav
+(music.py), edit with the firmware's editor (pye), run .py files, make files
+and folders, delete, and exchange files with a computer (transfer.py).
 It never asks the SD card for free space: the first statvfs() on a big card
 scans the whole FAT (over a minute on 32 GB)."""
 
@@ -19,7 +19,7 @@ from pico_utils import clean as _clean, sort_by as _sort_by
 from pico_utils import BCYAN, BGREEN, BMAGENTA, BRED, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-16.2"
+MODULE_VERSION = "2026-12-22.1"
 EDIT_MAX = 32768  # the editor holds the whole file in RAM, several times over
 _DIR = 0x4000
 _QUIT = ("q", "Q", "esc", "eof")
@@ -101,7 +101,7 @@ def system_file(path):
 
 
 def view(path):
-    """Read a text file of any size."""
+    """Read a text file of any size, or play a .wav."""
     try:
         size = os.stat(path)[6]
         with open(path, "rb") as f:
@@ -121,9 +121,28 @@ def view(path):
         print("Out of memory: can't show {}.".format(_short(path)))
         _wait_key()
         return False
+    if path.lower().endswith(".wav"):
+        return _play(path)
     _screen_header(_short(path))
     print("")
     print("Binary file, {}.".format(_format_bytes(size)))
+    _wait_key()
+    return False
+
+
+def _play(path):
+    # A track, its screen until the end or q; what plays in the background
+    # has the speakers' DMA and stops first.
+    try:
+        import music
+
+        music.background_stop()
+        music.play(path)
+        return True
+    except (OSError, ValueError, MemoryError) as error:
+        _screen_header(_short(path))
+        print("")
+        print("Can't play: {}".format(error))
     _wait_key()
     return False
 
@@ -390,7 +409,7 @@ def help():
     print("-- Files --")
     print("browse(path)      b()  Browser: Enter opens,")
     print("                       <- goes up, e/r/d/n/m/t")
-    print("view(path)        v()  Read a text or a book")
+    print("view(path)        v()  Read a text, play a .wav")
     print("edit(path)        e()  Firmware editor:")
     print("                       Ctrl+S save, Esc quit")
     print("No SD free space here: statvfs on a big card")

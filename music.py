@@ -829,8 +829,8 @@ def player(start=0):
 
 
 def play(path):
-    """Play one file from the REPL: music.play('/sd/music/song.wav')."""
-    return play_file(path, path.rsplit("/", 1)[-1])
+    """Play one file, from the REPL or Files: music.play('/sd/music/song.wav')."""
+    return play_file(path, _clean(path.rsplit("/", 1)[-1]))
 
 
 def volume(level=None):

@@ -812,8 +812,8 @@ Troubleshooting:
 card; one level up is the PicoCalc's own flash, with the toolkit and its
 settings behind one row, "System files".
 
-- ↑/↓ choose, Enter (or →) opens a folder or shows a text file, ← (or
-  Backspace) goes up, `q` back to the launcher
+- ↑/↓ choose, Enter (or →) opens a folder, shows a text file or plays a
+  `.wav`, ← (or Backspace) goes up, `q` back to the launcher
 - `e` edits the file in the firmware's editor (pye): Ctrl+S then Enter
   saves, Esc or Ctrl+Q quits. Files over 32 KB are refused: the editor
   keeps the whole file in RAM
@@ -823,7 +823,7 @@ settings behind one row, "System files".
   for the word `yes`)
 - `n` makes a new file (opens the editor), `m` a new folder
 - `t` opens Transfer, to exchange files with a computer
-- binary files only show their size
+- other binary files only show their size
 
 It never asks the SD card for its free space: on a 32 GB card the first
 `os.statvfs('/sd')` scans the whole FAT and takes over a minute.
