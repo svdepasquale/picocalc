@@ -9,7 +9,7 @@ from pico_utils import backlight as _backlight, keyboard_light as _keyboard_ligh
 from pico_utils import battery as _battery
 from pico_utils import paint as _paint, pick as _pick, power_off as _power_off
 from pico_utils import screen_header as _screen_header
-from pico_utils import screen_off as _screen_off, set_setting as _set_setting
+from pico_utils import screen_is_off as _screen_is_off, screen_off as _screen_off, set_setting as _set_setting
 from pico_utils import settings as _settings, wait_key as _wait_key
 from pico_utils import clean as _clean, confirm as _confirm, drawn as _drawn, footer as _footer
 from pico_utils import notice as _notice, read_key as _read_key
@@ -18,7 +18,7 @@ import speed
 import themes
 
 
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2026-12-22.1"
 _QUIT = ("q", "Q", "esc", "eof")
 DIM_CHOICES = (15, 30, 60, 120, 300, 0)  # seconds, 0 (never) last
 SLEEP_CHOICES = (60, 120, 300, 600, 1800, 0)
@@ -102,9 +102,18 @@ def _hints(state):
     ]
 
 
+def _levels(old):
+    # The two lights as they are: the keyboard controller changes them on
+    # Alt+, Alt+. and Alt+Space without a word to the Pico. One it does not
+    # tell stays as it was.
+    light, keys = _backlight(), _keyboard_light()
+    return old[0] if light is None else light, old[1] if keys is None else keys
+
+
 def _change(name, state, direction, wrap):
     current = _settings()
-    light, keys = state
+    if name in ("light", "keys"):
+        light, keys = _levels(state)
     if name == "light" and light:
         light = step(tuple(range(1, 16)), light, direction, wrap)
         _backlight(light)
@@ -128,7 +137,6 @@ def _change(name, state, direction, wrap):
             speed_screen()  # it asks about the picture once, when left
         else:
             _set_speed(step(speed.MHZ, current[name], direction, wrap), False)
-    return light, keys
 
 
 def _set_speed(mhz, fast, seen=0):
@@ -318,10 +326,12 @@ def restart_when_back():
 
 def show():
     """The settings list: arrows choose, left/right or Enter change, q back."""
-    state = (_backlight(), _keyboard_light())
+    state = (None, None)
     pos = 0
     labels = [label for label, _ in _ROWS]
     while True:
+        if not _screen_is_off():  # Screen off now: they come back as they were
+            state = _levels(state)
         key, pos = _pick("Settings", labels, _hints(state), _FOOTER, pos)
         if key in _QUIT or pos is None:
             return None
@@ -342,9 +352,9 @@ def show():
             if name == "pin":
                 _lock()
                 continue
-            state = _change(name, state, 1, True)
+            _change(name, state, 1, True)
         elif key in ("left", "right"):
-            state = _change(name, state, 1 if key == "right" else -1, False)
+            _change(name, state, 1 if key == "right" else -1, False)
 
 
 # ── standard ────────────────────────────────────

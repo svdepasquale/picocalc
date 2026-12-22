@@ -335,6 +335,52 @@ def test_settings_app_values():
     check("levels", app.step(tuple(range(1, 16)), 15, 1, True), 1)
 
 
+def test_settings_app_follows_the_alt_keys():
+    # Alt+, Alt+. and Alt+Space are the keyboard controller's own: the Pico
+    # hears nothing, so the levels are read when they are drawn and stepped
+    import settings as app
+
+    mcu = FakeMcu()  # light 5 of 15, keyboard light 2 of 7
+    rows = [name for _, name in app._ROWS]
+    light, keys = rows.index("light"), rows.index("keys")
+    # what the controller does while the list waits, then the key that comes
+    steps = [
+        ({0x05: 12 * 16}, "x", light),
+        ({}, "right", light),
+        ({0x0A: 5 * 32}, "right", keys),
+        ({0x05: 3 * 16, 0x0A: 0}, "left", light),
+        ({0x05: None, 0x0A: None}, "right", keys),  # no answer: from what it was
+        ({0x05: 7 * 16}, "enter", rows.index("off")),
+        ({}, "q", light),  # drawn under the black: not the levels of a screen that is off
+    ]
+    shown = []
+
+    def pick(title, labels, hints, footer, pos):
+        shown.append((hints[light][2], hints[keys][2]))
+        regs, key, pos = steps.pop(0)
+        mcu.regs.update(regs)
+        return key, pos
+
+    def readfrom(addr, n):
+        if mcu.regs[mcu.reg] is None:
+            raise OSError(5)
+        return FakeMcu.readfrom(mcu, addr, n)
+
+    def body(fake):
+        pu._SETTINGS[0] = dict(pu.SETTINGS_DEFAULTS)
+        mcu.readfrom = readfrom
+        saved = swap(app, {"_pick": pick})
+        try:
+            app.show()
+        finally:
+            unswap(app, saved)
+        check("saved", (pu.settings()["brightness"], pu.settings()["keyboard"]), (2, 1))
+
+    with_pico(body, keyboard=mcu)
+    want = [("5 of 15", "2 of 7"), ("12 of 15", "2 of 7"), ("13 of 15", "2 of 7"), ("13 of 15", "6 of 7"), ("2 of 15", "off")]
+    check("the levels as they are", shown, want + [("2 of 15", "1 of 7")] * 2)
+
+
 def test_settings_app_power_cycle():
     import settings as app
 
