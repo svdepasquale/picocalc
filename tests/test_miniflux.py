@@ -244,7 +244,7 @@ def test_digest_split():
             runs[(read, size)] = got
             want = [1, 2, 3] if size > 3400 else [1, 3]  # an entry bigger than the buffer is left out
             check("split ids {}/{}".format(read, size), [item[0] for item in got], want)
-            check("split count {}/{}".format(read, size), count, len(want))
+            check("split count {}/{}, that one too".format(read, size), count, 3)
     finally:
         rss_news.MF_READ_BYTES = saved
     got = runs[(7, 4096)]
@@ -411,6 +411,55 @@ def test_first_look_stopped():
             unswap(rss_news, saved)
 
     _with_miniflux(run, _digest_config())
+
+
+class DigestServer:
+    # Miniflux with these entries: the ones after after_entry_id, `limit` of them
+    def __init__(self, entries):
+        self.entries = entries
+        self.after = []
+
+    def request(self, method, url, **kw):
+        after = int(url.split("after_entry_id=")[1])
+        self.after.append(after)
+        limit = int(url.split("limit=")[1].split("&")[0])
+        return HttpResponse(200, _digest_body([entry for entry in self.entries if entry["id"] > after][:limit]))
+
+
+def test_more_new_digests_than_one_look_brings():
+    def look(entries, keys=()):
+        # (how many came, the newest kept, what was asked, called up to date)
+        config = _digest_config()
+        config["digest_id"] = 12
+        rm_tree(SHELF) if rss_news._is_dir(SHELF) else None
+        shelf = _shelf((1, "News \xb7 1", False))
+        server = DigestServer(entries)
+        rss_news._http_module = lambda: server
+        keys = list(keys)
+        rss_news._poll_key = lambda: keys.pop(0) if keys else None
+        came = rss_news._digests_sync(config, shelf)
+        return came, _kept()[0][0], server.after, shelf.synced > 0
+
+    def some(first, last, **kw):
+        return [_entry(n, "News \xb7 {}".format(n), "<p>x</p>", **kw) for n in range(first, last + 1)]
+
+    def run():
+        check("three looks", look(some(2, 13)), (12, 13, [1, 6, 11], True))
+        check("one", look(some(2, 5)), (4, 5, [1], True))
+        check("just full: one more to know", look(some(2, 6)), (5, 6, [1, 6], True))
+        big = some(2, 7)
+        big[3]["content"] = "<p>" + "y" * 3000 + "</p>"  # left out, but it was one of the five
+        check("one left out", look(big), (5, 7, [1, 6], True))
+        for entry in big:
+            entry["title"], entry["content"] = "z" * 3000, ""
+        check("none that can be kept: no second look, not up to date", look(big), (0, 1, [1], False))
+        check("stopped with q: not up to date", look(some(2, 13), (None, None, None, None, "q")), (5, 6, [1], False))
+
+    saved = swap(rss_news, {"MF_LOOK": 5, "MF_ENTRY_BYTES": 2048, "_clock_synced": lambda: True})
+    try:
+        _with_miniflux(run, _digest_config())
+    finally:
+        unswap(rss_news, saved)
 
 
 def test_digest_read():

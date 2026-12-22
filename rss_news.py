@@ -1195,6 +1195,7 @@ MF_DIR_FLASH = "/news"  # no card
 MF_KEEP = 120  # digests kept on the card
 MF_KEEP_FLASH = 9
 MF_FIRST = 40  # fetched the first time, newest first
+MF_LOOK = 100  # new ones asked for at a time
 MF_FRESH_S = 3 * 3600  # older than this, the list looks for new ones by itself
 MF_ENTRY_BYTES = 24576  # one entry's JSON at most: a bigger one is left out
 MF_READ_BYTES = 1024  # a socket read
@@ -1219,7 +1220,8 @@ def _mf_split(raw, buf, on_entry):
     # a true answer from on_entry stops the reading there.
     # Strings are skipped with find() (a quote after an odd run of
     # backslashes is escaped); only the bytes between them are looked at one
-    # by one. An entry that outgrows buf is left out. Returns the count.
+    # by one. An entry that outgrows buf is left out. Returns how many there
+    # were, that one too.
     view = memoryview(buf)
     size = len(buf)
     length = i = 0  # bytes in buf; the next one to look at
@@ -1273,9 +1275,9 @@ def _mf_split(raw, buf, on_entry):
                     start = i
             elif c == 125 or c == 93:  # } ]
                 depth -= 1
-                if depth == 2 and c == 125 and start >= 0:
+                if depth == 2 and c == 125:
                     count += 1
-                    if on_entry(view[start : i + 1]):
+                    if start >= 0 and on_entry(view[start : i + 1]):
                         return count  # it has what it wants: the rest is not read
                     start = -1
             i += 1
@@ -1559,19 +1561,20 @@ def _is_dir(path):
 
 
 def _digests_fetch(config, requests, cat, shelf):
-    # (status, entries read) of the new digests, each on the shelf as it comes
+    # The new digests, each on the shelf as it comes: (status, how many the
+    # answer had, stopped with q)
     path = "/v1/entries?category_id={}&order=id".format(cat)
     # The first time newest first; one stopped half way goes on from its oldest.
     grow = bool(shelf.items) and shelf.whole
     if grow:
         # oldest first: stopped half way, the next time goes on from there
-        path += "&direction=asc&limit=100&after_entry_id={}".format(shelf.items[0][0])
+        path += "&direction=asc&limit={}&after_entry_id={}".format(MF_LOOK, shelf.items[0][0])
     else:
         path += "&direction=desc&limit={}".format(max(1, min(MF_FIRST, shelf.most) - len(shelf.items)))
         if shelf.items:
             path += "&before_entry_id={}".format(shelf.items[-1][0])
         shelf.whole = False
-    seen = [0]
+    seen = 0
     stopped = []
     buf = _buffer(MF_ENTRY_BYTES)  # a MemoryError here comes before any request
     response = None
@@ -1581,7 +1584,6 @@ def _digests_fetch(config, requests, cat, shelf):
         # on a heap left with holes a 10 KB one failed with 247 KB free
         # (unix port, 2026-12-11)
         gc.collect()
-        seen[0] += 1
         digest = _digest_item(view)
         if digest is not None:
             shelf.add(digest, grow)
@@ -1598,12 +1600,12 @@ def _digests_fetch(config, requests, cat, shelf):
         )
         status = response.status_code
         if status == 200:
-            _mf_split(response.raw, buf, keep)
+            seen = _mf_split(response.raw, buf, keep)
             if not stopped:
                 shelf.whole = True
     finally:
         _close(response)
-    return status, seen[0]
+    return status, seen, bool(stopped)
 
 
 def _digests_sync(config, shelf):
@@ -1614,7 +1616,7 @@ def _digests_sync(config, shelf):
     if requests is None:
         return None
     print("Looking for new digests (q stops) ...")
-    before = len(shelf.items)
+    came = 0
     try:
         fresh = False
         while True:
@@ -1622,7 +1624,10 @@ def _digests_sync(config, shelf):
             if cat is None:
                 return None
             rest = bool(shelf.items) and not shelf.whole
-            status, seen = _digests_fetch(config, requests, cat, shelf)
+            had = len(shelf.items)
+            newest = shelf.items[0][0] if had else 0
+            status, seen, stopped = _digests_fetch(config, requests, cat, shelf)
+            came += len(shelf.items) - had
             if status == 401:
                 print("Miniflux: bad API key (not retrying).")
                 return None
@@ -1634,13 +1639,17 @@ def _digests_sync(config, shelf):
                 return None
             if rest and shelf.whole:
                 continue  # the older ones are in: now the new ones
+            full = had and seen >= MF_LOOK  # there may be more
+            if full and not stopped and shelf.items[0][0] > newest:
+                shelf.save()  # lets the oldest go: the flash has room for a few
+                continue
             if seen or fresh or shelf.items or not config.get("digest_id"):
                 break
             fresh = True  # nothing under the kept id: the category may be new
-        if _clock_synced() and shelf.whole:
+        if _clock_synced() and shelf.whole and not full and not stopped:
             shelf.synced = int(time.time())
             shelf.changed = True
-        return len(shelf.items) - before
+        return came
     except MemoryError:
         print("Out of memory.")
     except Exception as error:
