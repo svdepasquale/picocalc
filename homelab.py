@@ -15,15 +15,18 @@ from pico_utils import net_error as _net_error, paint as _paint, poll_key as _po
 from pico_utils import read_key as _read_key, screen_header as _screen_header
 from pico_utils import select_list as _select_list, wait_key as _wait_key
 from pico_utils import ticks_diff as _ticks_diff, ticks_ms as _ticks_ms, wrap_text as _wrap_text
+from pico_utils import clock_synced as _clock_synced, local_time as _local_time, update_header as _update_header
+from pico_utils import screen_is_off as _screen_is_off, wifi_connected as _wifi_connected
 from pico_utils import BCYAN, BGREEN, BLUE, BRED, BWHITE, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2026-12-22.1"
 CONFIG_FILE = "homelab_config.json"
 GITHUB_URL = "https://api.github.com/graphql"
 MAX_BODY = 24576
 BOX_TIMEOUT_S = 2
-FRESH_MS = 120000  # looked at again on opening when older
+FRESH_MS = 120000  # looked at again when older
+LOOK_MS = 5000  # how often it sees whether they are, left open
 MAX_BOXES = 2
 _QUIT = ("q", "Q", "esc", "eof", "left")
 _STOPS = _QUIT + ("r", "w", "o", "d")
@@ -71,8 +74,18 @@ _GITHUB_QUERY = (
     "{nodes{name defaultBranchRef{target{... on Commit{statusCheckRollup{state}}}}}}}}"
 )
 # What was last read: boxes (up or not), notes (what a box says of itself),
-# values, github, and when (ticks).
+# values, github, and when: at (ticks), time (for the header).
 _STATE = {}
+
+
+def _fresh():
+    at = _STATE.get("at")
+    return at is not None and 0 <= _ticks_diff(_ticks_ms(), at) < FRESH_MS
+
+
+def _can_ask():
+    # by itself: with somebody looking, and a link for the answers
+    return not _screen_is_off() and _wifi_connected()
 
 
 # ── the machines ────────────────────────────────
@@ -509,9 +522,10 @@ class _Screen:
             y += _box_high(box)
         self.values_y = y
         self.github_y = self.values_y + (106 if config.get("metrics") else 0)
+        self.old = set()  # what is on the screen and to be asked again
 
     def draw(self):
-        _screen_header("Homelab")
+        _screen_header("Homelab", note=_STATE.get("time", ""))
         self.keys()
         for i in range(len(self.boxes)):
             self.part("box", i)
@@ -726,43 +740,56 @@ class _Screen:
     def stop(self):
         # The key that stops a look: one that means something by now
         key = _poll_key()
+        if key in ("p", "enter") and type(_STATE.get("github")) is tuple:
+            return key
         return key if key in _STOPS and (key != "d" or self.trouble()) else None
 
     def look(self, again=True):
-        """Ask for everything (again=False: what was not asked yet), each part
-        drawn as it comes. A key that means something here stops it: that
-        key."""
+        """Ask for everything (again=False: what was not asked yet, or is in
+        `old`), each part drawn as it comes. A key that means something here
+        stops it: that key."""
         config = self.config
+        old = self.old
         if again:
             _STATE.clear()
+            old.clear()
             self.draw()
         ups = _STATE.setdefault("boxes", {})
         _STATE.setdefault("notes", {})
         for i, box in enumerate(self.boxes):
-            if ups.get(i) is not None:
+            if ups.get(i) is not None and i not in old:
                 continue
             ups[i] = self.up(box) or self.down(box)
+            old.discard(i)
             self.note(i)
             key = self.stop()
             if key:
                 return key
         for name, ask, wanted in (("values", metrics, "metrics"), ("github", github, "github")):
-            if not config.get(wanted) or name in _STATE:
+            if not config.get(wanted) or (name in _STATE and name not in old):
                 continue
             gc.collect()
+            trouble = self.trouble()
             try:
                 _STATE[name] = ask(config)
             except MemoryError:
                 _STATE[name] = "out of memory"
             except Exception as error:
                 _STATE[name] = _clean(_net_error(error))
+            old.discard(name)
             self.part(name)
-            if name == "values" and self.trouble():
+            if self.trouble() != trouble:
                 self.keys()
             key = self.stop()
             if key:
                 return key
         _STATE["at"] = _ticks_ms()
+        if _clock_synced():
+            _STATE["time"] = note = "as of {:02d}:{:02d}".format(*_local_time()[3:5])
+            if self.gfx is None:
+                print(note)
+            else:
+                _update_header("Homelab", note=note)
         return None
 
 
@@ -803,21 +830,26 @@ def show():
         _wait_key()
         return None
     screen = _Screen(config, _drawn())
-    at = _STATE.get("at")
     key = None
-    if at is None or not 0 <= _ticks_diff(_ticks_ms(), at) < FRESH_MS:
-        key = screen.look()
-    else:
+    if _fresh():
         screen.draw()
+    else:
+        key = screen.look()
     while True:
-        if key is None and _STATE.get("at") is None:
+        if key is None and _STATE.get("at") is None and _can_ask():
             key = screen.look(False)  # what a key had stopped
         try:
-            key = key or _read_key()
+            key = key or _read_key(LOOK_MS)
         except KeyboardInterrupt:
             key = "esc"
         if key in _QUIT:
             return None
+        if key is None:
+            # left open, or awake after hours: all of it again, once Wi-Fi is back
+            if not _fresh() and _can_ask():
+                screen.old.update(range(MAX_BOXES), ("values", "github"))
+                _STATE.pop("at", None)
+            continue
         pressed, key = key, None
         if pressed == "r":
             key = screen.look()

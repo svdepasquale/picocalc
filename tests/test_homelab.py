@@ -293,6 +293,18 @@ def test_stopped_look():
     # a key that stops a look: what was not asked yet is, once it is dealt with
     asked = []
     pressed = []
+    state = {"_screen_is_off": False, "_wifi_connected": True}
+    waits = []  # what changes at each wait for a key, before the q
+
+    def read_key(timeout_ms=None):
+        if not waits:
+            return "q"
+        state.update(waits.pop(0))
+        asked.append("wait")
+
+    def details(screen):
+        asked.append("details")
+        state["_wifi_connected"] = not waits
 
     def ask(name, answer):
         return lambda config: asked.append(name) or answer
@@ -303,16 +315,26 @@ def test_stopped_look():
     stubs = {"box_up": lambda h, p: asked.append("box") or True, "_poll_key": poll, "metrics": ask("values", [1, 1, 1, 2, 0, 0])}
     stubs.update({"github": ask("github", (0, [], [], True)), "_near": lambda h: True})
     config = {"boxes": [{"host": "h"}], "metrics": {"url": "x"}, "github": {"token": "t"}}
-    stubs.update({"load_json": lambda path: config, "_check_wifi": lambda: True, "_drawn": lambda: None, "_read_key": lambda *a: "q"})
+    stubs.update({"load_json": lambda path: config, "_check_wifi": lambda: True, "_drawn": lambda: None, "_read_key": read_key})
+    stubs.update({name: lambda name=name: state[name] for name in state})
+    stubs["_clock_synced"] = lambda: False  # no time to say then
     saved = swap(homelab, stubs)
     real = homelab._Screen.details
-    homelab._Screen.details = lambda self: asked.append("details")
+    homelab._Screen.details = details
     try:
         homelab._STATE.clear()
         pressed[:] = ["d", "d"]  # nothing to list yet; then there is
         homelab.show()
         check("d, then the rest", asked, ["box", "values", "details", "github"])
         check("all in", sorted(homelab._STATE), ["at", "boxes", "github", "notes", "values"])
+        homelab._STATE.clear()
+        del asked[:]
+        pressed[:] = ["d", "d"]
+        # a standby in the list: Wi-Fi on its way still, back with the screen
+        # off, then somebody looks
+        waits[:] = [{}, {"_screen_is_off": True, "_wifi_connected": True}, {"_screen_is_off": False}]
+        homelab.show()
+        check("no Wi-Fi: not before it is back", asked, ["box", "values", "details"] + ["wait"] * 3 + ["box", "values", "github"])
         del asked[:]
         del config["metrics"]
         homelab.show()
@@ -321,6 +343,69 @@ def test_stopped_look():
         homelab._Screen.details = real
         homelab._STATE.clear()
         unswap(homelab, saved)
+
+
+def test_left_open():
+    # asked again by itself once the figures are old, with somebody looking and
+    # Wi-Fi up; the old ones stay until each answer comes
+    now = [0]
+    state = {"_screen_is_off": False, "_wifi_connected": True}
+    asked = []
+    shown = []
+    figures = [[1, 1, 1, 0, 0, 0], [2, 2, 2, 3, 0, 0], [1, 1, 1, 0, 0, 0]]
+    pressed = []
+    fresh = homelab.FRESH_MS
+
+    def values(config):
+        asked.append(now[0])
+        shown.append((homelab._STATE.get("values"), type(homelab._STATE.get("github"))))
+        return figures.pop(0)
+
+    steps = [
+        ({}, 0),
+        ({}, fresh),  # old: asked again, and p meanwhile
+        ({"_screen_is_off": True}, 2 * fresh),
+        ({"_screen_is_off": False, "_wifi_connected": False}, 0),  # awake, Wi-Fi on its way
+        ({"_wifi_connected": True}, 0),
+        ({}, 0),
+    ]
+
+    def read_key(timeout_ms=None):
+        now[0] += timeout_ms or 0
+        if not steps:
+            return "q"
+        change, ms = steps.pop(0)
+        state.update(change)
+        now[0] += ms
+        if ms == fresh:
+            pressed.append("p")
+        return None
+
+    config = {"boxes": [{"host": "h"}], "metrics": {"url": "x"}, "github": {"token": "t"}}
+    stubs = {"box_up": lambda h, p: True, "_near": lambda h: True, "_poll_key": lambda: pressed.pop(0) if pressed else None}
+    stubs.update({"metrics": values, "github": lambda c: (0, [], [], True), "load_json": lambda path: config, "_check_wifi": lambda: True})
+    stubs.update({"_drawn": lambda: None, "_read_key": read_key, "_ticks_ms": lambda: now[0], "_screen_header": lambda *a, **k: shown.append("header")})
+    stubs.update({name: lambda name=name: state[name] for name in state})
+    stubs.update({"_footer": lambda row: shown.append("d" if ("d", "details") in row else "no d"), "_clock_synced": lambda: True, "_local_time": lambda: (2026, 1, 1, 9, 5)})
+    said = []
+    stubs["print"] = lambda *a: said.append(a[0])
+    import reader
+
+    pages = swap(reader, {"show_lines": lambda title, lines: shown.append(title)})
+    saved = swap(homelab, stubs)
+    try:
+        homelab._STATE.clear()
+        homelab.show()
+    finally:
+        homelab._STATE.clear()
+        unswap(homelab, saved)
+        unswap(reader, pages)
+    wait = homelab.LOOK_MS
+    check("when", asked, [0, 2 * wait + fresh, 5 * wait + 3 * fresh])
+    opened = ["header", "no d", (None, type(None))]
+    again = ["Pull requests", "header", "no d", ([1, 1, 1, 0, 0, 0], tuple), "d"]
+    check("what is on the screen meanwhile", shown, opened + again + [([2, 2, 2, 3, 0, 0], tuple), "no d"])
+    check("and how old it is", said.count("as of 09:05"), 3)
 
 
 def test_counted():

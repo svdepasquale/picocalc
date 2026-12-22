@@ -313,7 +313,10 @@ read only); the public address it also offers is neither asked for nor shown.
   repositories you want to see only, with read-only access to pull requests,
   commit statuses and contents (without contents, a private repository shows
   no checks). Public repositories need no permission.
-- `r` asks again, `p` reads the pull requests' whole titles.
+- `r` asks again, `p` reads the pull requests' whole titles. Left open it asks
+  again by itself every 2 minutes, while the screen is on and Wi-Fi is up: the
+  old figures stay until each answer comes, and the header has the time of the
+  last look.
 
 But for `w` and `o` it only reads. The tokens are in plain text on flash like
 every key here: make them for the PicoCalc alone, read-only, and revoke them

@@ -510,13 +510,15 @@ def test_home_and_homelab():
     config = {"boxes": [power, dict(power, off=None), power], "metrics": {"url": "u"}, "github": {"token": "t"}}
     pulls = [(LONG, 12345, LONG, state) for state in ("SUCCESS", "FAILURE", "PENDING", "")]
     saved = swap(homelab, {"load_json": lambda path: config, "_check_wifi": lambda: True, "box_up": lambda *a: True, "_poll_key": lambda: None, "box_note": lambda box: (LONG, True)})
+    saved.update(swap(homelab, {"_clock_synced": lambda: True, "_local_time": lambda: (2026, 9, 30, 20, 58, 0, 2)}))
     real = (homelab.metrics, homelab.github)
     try:
         for values, github in (([100, 75.5, 0, 0, 12, None], (99, pulls, [LONG], True)), ([None] * 6, (0, [], [], False))):
             homelab.metrics = lambda c: values
             homelab.github = lambda c: github
             homelab._STATE.clear()
-            screen("homelab", homelab.show, homelab, ("q",))
+            texts = screen("homelab", homelab.show, homelab, ("q",))
+            check("how old it is, in the header", b"as of 20:58" in words(texts), True)
             homelab.box_up = lambda *a: False
             screen("homelab, all off", homelab.show, homelab, ("r", "q"))
             homelab._STATE["boxes"] = {0: "switching off 119 s", 1: None}
