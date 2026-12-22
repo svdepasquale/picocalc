@@ -44,5 +44,6 @@ What leaves the device, and where it goes:
 - AI questions, with the chat memory (the last six messages), go to `api.anthropic.com` with the Anthropic key, or to the server set with `ai.set_endpoint()` with that server's own key; never both.
 - Homelab's tokens go to the metrics server and to GitHub, over checked TLS; the key that switches a machine off goes nowhere (`homelab.ask_box()` signs a number the machine sends once).
 - The Miniflux key goes only to the Miniflux server set with `mf_setup()`; feed requests go to each feed's server; the weather requests (the city you search for, then its coordinates) to Open-Meteo; NTP to `pool.ntp.org`.
+- Home looks for a Hue bridge (while it knows none, or when `r` is pressed and it does not answer) by asking Philips' discovery page (`discovery.meethue.com`), which sees the connection's public address and gets no key.
 - A key goes to a server on the internet only over TLS checked against the roots in `pico_net.py`, never over plain http, and never on to another server through a redirect. Feeds and weather carry no key and are not checked.
 - The TLS key exchange is classical (ECDHE): the firmware's mbedTLS 3.6 has no post-quantum key exchange. Use keys made for the device alone, scoped and revocable.

@@ -403,7 +403,7 @@ Prompt and response size limits reduce memory pressure.
 ### AI commands
 - `import ai_chat as ai`
 - `ai.ask('your question')` → one request
-- `ai.chat()` → prompt loop (`Q>`; empty line exits)
+- `ai.chat()` → prompt loop (`>`; empty line exits)
 - `ai.chat_view()` → prompt loop + open viewer after each answer
 - `ai.responses()` → list cached recent responses
 - `ai.resp_clear()` → clear cached responses to free RAM
