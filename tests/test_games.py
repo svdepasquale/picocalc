@@ -120,6 +120,68 @@ def test_scores_from_flash_join_the_card():
     with_store(body)
 
 
+def test_a_card_that_fails_to_read_loses_no_score():
+    # after a read cut short the card answers EIO for a few operations: that
+    # is not a card with no scores
+    fails = [0]
+
+    def failing(path, mode="r"):
+        if path.startswith(_FILES[0]) and fails[0]:
+            fails[0] -= 1
+            raise OSError(5)
+        return open(path, mode)
+
+    def body():
+        kept = '{"snake": 41, "tetris": 88200, "sound": false, "nokia": false}'
+        write_file(_FILES[0], kept)
+        write_file(_FILES[1], '{"space": 70, "tetris": 3}')
+        fails[0] = 2
+        check("not known yet", games.best("snake"), 0)
+        check("no best to beat, none claimed", games.record("snake", 2), False)
+        check("read again when it answers", (games.best("snake"), games.best("tetris"), games.best("space")), (41, 88200, 70))
+        check("nothing lost", (games.flush(), pu.load_json(_FILES[0])), (True, {"snake": 41, "tetris": 88200, "space": 70, "sound": False, "nokia": False}))
+        games._STORE[0] = None
+        write_file(_FILES[0], kept)
+        fails[0] = 99
+        games.record("snake", 50)
+        games.set_option("nokia", True)
+        check("not written over", games.flush(True), False)
+        fails[0] = 0
+        with open(_FILES[0]) as f:
+            check("as it was", f.read(), kept)
+        check("joined later", games.flush(), True)
+        check("a new best and a switch set meanwhile", pu.load_json(_FILES[0]), {"snake": 50, "tetris": 88200, "space": 70, "sound": False, "nokia": True})
+        lost = []
+        for count in range(14):  # in the list, at a game's start, at its end
+            games._STORE[0] = None
+            write_file(_FILES[0], kept)
+            fails[0] = count
+            for name in ("snake", "tetris", "space", "snake"):
+                games.best(name)
+            new = games.record("snake", 2)
+            games.flush()
+            games.record("tetris", 90000)
+            games.flush()
+            fails[0] = 0
+            games.flush(True)
+            got = pu.load_json(_FILES[0])
+            if new or (got["snake"], got["tetris"]) != (41, 90000):
+                lost.append((count, new, got["snake"], got["tetris"]))
+        check("whenever the card comes back", lost, [])
+        for text in (None, "{broken", "[1]"):
+            games._STORE[0] = None
+            rm_tmp(_FILES[0])
+            if text:
+                write_file(_FILES[0], text)
+            check("no file, or not one of ours: a new one", (games.record("snake", 4), games.flush(), pu.load_json(_FILES[0])["snake"]), (True, True, 4))
+
+    saved = [(m, swap(m, {"open": failing})) for m in (games, pu)]
+    try:
+        with_store(body)
+    finally:
+        undo(saved)
+
+
 # ── the pad ─────────────────────────────────────
 
 

@@ -9,6 +9,11 @@ import gc
 import os
 import sys
 
+try:
+    import ujson as json
+except ImportError:
+    import json
+
 import gfx
 import pico_utils as _pu
 from pico_utils import activity as _activity, load_json as _load_json, pick as _pick
@@ -44,7 +49,7 @@ SD_FILE = "/sd/games.json"
 FLASH_FILE = "games.json"
 OLD_SNAKE = "snake.json"  # Snake's own file before the games section: read once
 
-_STORE = [None, None, False]  # data, path, changed since saved
+_STORE = [None, None, False, False]  # data, path, changed since saved, the file not read yet
 
 
 def _int(value):
@@ -61,40 +66,62 @@ def _sd_ok():
         return False
 
 
+def _read(path):
+    # What the file holds, {} when there is none. None when the card does not
+    # answer (EIO, for a few operations after a read was cut short), which
+    # load_json() does not tell from no file.
+    for name in (path, path + ".tmp", path + ".bak"):
+        try:
+            with open(name) as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return data
+        except ValueError:  # not whole: the one before it
+            pass
+        except Exception as error:
+            if error.args[:1] != (2,):  # ENOENT
+                return None
+    return {}
+
+
 def store():
-    """The scores and switches, loaded once: a dict."""
-    if _STORE[0] is None:
+    """The scores and switches, loaded once: a dict. A card that does not
+    answer is asked again at the next call; what was set meanwhile joins its
+    file then, and is not saved before."""
+    if _STORE[0] is None or _STORE[3]:
         path = SD_FILE if _sd_ok() else FLASH_FILE
-        data = _load_json(path)
-        if not isinstance(data, dict):
-            data = {}
-        changed = path == SD_FILE and _merge_flash(data)
+        data = _read(path)
+        if data is None:
+            if _STORE[0] is None:
+                _STORE[:] = [{}, path, False, True]
+            return _STORE[0]
+        changed = path == SD_FILE and _merge(data, _load_json(FLASH_FILE))
         if "snake" not in data:
             old = _load_json(OLD_SNAKE)
             if isinstance(old, dict):
                 data["snake"] = _int(old.get("best"))
                 if "sound" not in data and "sound" in old:
                     data["sound"] = bool(old["sound"])
-        _STORE[0] = data
-        _STORE[1] = path
-        _STORE[2] = changed
+        if _STORE[0] is not None and _merge(data, _STORE[0], True):
+            changed = True
+        _STORE[:] = [data, path, changed, False]
     return _STORE[0]
 
 
-def _merge_flash(data):
+def _merge(data, other, newer=False):
     # What was saved without a card joins the card's: the higher score of
-    # each game, a switch only where the card has none. True if it added any.
-    flash = _load_json(FLASH_FILE)
-    if not isinstance(flash, dict):
+    # each game, a switch only where the card has none (newer: a switch set
+    # since). True if it added any.
+    if not isinstance(other, dict):
         return False
     ids = [game[0] for game in GAMES]
     changed = False
-    for key, value in flash.items():
+    for key, value in other.items():
         if key in ids:
             if _int(value) > _int(data.get(key)):
                 data[key] = _int(value)
                 changed = True
-        elif key not in data:
+        elif key not in data or (newer and data[key] != value):
             data[key] = value
             changed = True
     return changed
@@ -117,19 +144,22 @@ def set_option(name, value):
 
 def record(game, score):
     """A finished game's score: True if it beat the best (kept)."""
-    if score <= best(game):
+    data = store()  # once: the card may answer at the next call
+    if score <= _int(data.get(game)):
         return False
-    store()[game] = int(score)
+    data[game] = int(score)
     _STORE[2] = True
-    return True
+    return not _STORE[3]  # the best is not known: none to beat
 
 
 def flush(final=False):
     """Save what changed: at once on the SD card; on flash only when final
     (a game is left), so a session without a card writes flash once."""
+    if _STORE[2]:
+        store()  # a card that did not answer: does it now?
     if not _STORE[2]:
         return True
-    if _STORE[1] != SD_FILE and not final:
+    if _STORE[3] or (_STORE[1] != SD_FILE and not final):
         return False
     if _save_json(_STORE[1], _STORE[0]):
         _STORE[2] = False
