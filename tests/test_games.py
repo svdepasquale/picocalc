@@ -587,6 +587,41 @@ def test_tetris_gravity_lock_hold():
     check("the held one comes back", g.piece, first)
 
 
+def test_tetris_level_up_sounds():
+    # the tenth line, by Space and by letting the piece lock
+    class View:
+        def __getattr__(self, name):
+            return lambda *args: None
+
+    class Sound:
+        def __init__(self):
+            self.beeps = []
+
+        def beep(self, freq, ms=40):
+            self.beeps.append(freq)
+
+        def update(self):
+            pass
+
+    sleeps = no_sleep((games, tetris))
+    try:
+        for script in ([((" ",), ())], [((), ())] * (tetris.LOCK_MS // tetris.FRAME_MS + 1)):
+            for lines, want in ((9, [1319]), (8, [])):
+                g = tetris.Game(FakeRng([]))
+                g.lines = lines
+                g.board[21] = bytearray(b"\x02" * 9 + b"\x00")
+                g.spawn(tetris.I)
+                g.turn(1)
+                while g.shift(1):
+                    pass
+                g.y = g.ghost_y()
+                sound = Sound()
+                tetris._round(g, View(), ScriptPad(script + [((), ())] * 3), sound, 0)
+                check("level {} with line {}".format(g.level, g.lines), sound.beeps, want)
+    finally:
+        undo(sleeps)
+
+
 def test_tetris_game_over():
     g = tetris.Game(FakeRng([]))
     for r in range(1, 4):

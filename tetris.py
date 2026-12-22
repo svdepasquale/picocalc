@@ -12,7 +12,7 @@ from pico_utils import sleep_ms as _sleep_ms
 from pico_utils import BLACK, BLUE, BBLUE, BCYAN, BGREEN, BMAGENTA, BRED, BWHITE, BYELLOW
 from pico_utils import CYAN, GREEN, GREY, MAGENTA, RED, WHITE, YELLOW
 
-MODULE_VERSION = "2026-12-16.1"
+MODULE_VERSION = "2026-12-22.1"
 
 W = 10
 H = 22  # 20 rows on screen under 2 hidden ones, where pieces come in
@@ -426,6 +426,7 @@ def _round(g, view, pad, sound, best):
     view.draw_all(g, best)
     clock = _Clock(FRAME_MS)
     das = None  # [key, dx, ms held] while left or right is held
+    level = g.level  # as last heard: Space and the tick both raise it
     while not g.over:
         for key in pad.poll():
             if key in ("left", "right"):
@@ -463,10 +464,10 @@ def _round(g, view, pad, sound, best):
             g.soft_drop()
         rows = g.tick(FRAME_MS)
         if rows is not None:
-            level = g.level
             view.locked(g, rows, sound)
-            if g.level != level:
-                sound.beep(1319, 120)
+        if g.level != level:
+            level = g.level
+            sound.beep(1319, 120)
         view.piece(g)
         view.panel(g, best)
         sound.update()
