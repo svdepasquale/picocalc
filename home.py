@@ -10,12 +10,13 @@ from pico_utils import check_wifi as _check_wifi, clean as _clean, clip as _clip
 from pico_utils import drawn as _drawn, footer as _footer, http_module as _http_module
 from pico_utils import load_json, save_json, notice as _notice, poll_key as _poll_key
 from pico_utils import read_key as _read_key, screen_header as _screen_header, sleep_ms as _sleep_ms
+from pico_utils import screen_is_off as _screen_is_off
 from pico_utils import select_list as _select_list, status_version as _status_version
 from pico_utils import ticks_diff as _ticks_diff, ticks_ms as _ticks_ms, wait_key as _wait_key
 from pico_utils import BCYAN, BGREEN, BLACK, BLUE, BMAGENTA, BWHITE, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2026-12-22.1"
 CONFIG_FILE = "home_config.json"
 HUE_FIND_URL = "https://discovery.meethue.com/"  # Philips: the bridges behind this connection
 SONOS_PORT = 1400
@@ -624,6 +625,8 @@ def show():
         if key in _QUIT:
             return None
         if key is None:
+            if _screen_is_off():
+                continue  # nobody looks; Wi-Fi may be off too
             before = (screen.sonos, screen.rooms, screen.trouble)
             screen.look(status == _status_version())  # a new link: ask everyone
             status = _status_version()

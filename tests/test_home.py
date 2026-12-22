@@ -268,6 +268,51 @@ def test_look_again():
         unswap(home, saved)
 
 
+def test_left_open_in_standby():
+    # nothing is asked while the screen is off; on waking, a look that came
+    # before Wi-Fi was back does not hold up the next one for RETRY_MS
+    now = [0]
+    state = {"off": False, "link": True, "version": 0}
+    asked = []
+    said = []
+
+    def playing(host):
+        asked.append(now[0])
+        if not state["link"]:
+            raise OSError(113)
+        return ("STOPPED", "", "", 5)
+
+    steps = [
+        {},
+        {"off": True},
+        {"link": False, "version": 1},  # Wi-Fi off too
+        {},
+        {"off": False},  # a key: connect() is asked for the link
+        {"link": True, "version": 2},
+        {},
+    ]
+
+    def read_key(timeout_ms):
+        now[0] += timeout_ms
+        if not steps:
+            return "q"
+        state.update(steps.pop(0))
+        return None
+
+    changed = {"playing": playing, "_ticks_ms": lambda: now[0], "_read_key": read_key, "_check_wifi": lambda: True}
+    changed.update({"_config": lambda: {"sonos": {"host": "h", "name": "n"}}, "_status_version": lambda: state["version"]})
+    changed.update({"_screen_is_off": lambda: state["off"], "_screen_header": lambda *a: None, "_footer": lambda *a: None})
+    changed["print"] = lambda *a: said.append(a[0])
+    saved = swap(home, changed)
+    try:
+        home.show()
+    finally:
+        unswap(home, saved)
+    ms = home.REFRESH_MS
+    check("who is asked, and when", asked, [0, ms, 5 * ms, 6 * ms, 7 * ms])
+    check("what it says after the wake", said[-2:], ["> n: No answer", "> n: STOPPED  , volume 5"])
+
+
 def test_nothing_to_press():
     s = home._Screen({"hue": HUE})
     s.place = 1
