@@ -288,7 +288,7 @@ def test_music_and_piano():
         screen("music at volume {}".format(level), playing)
         unswap(m, saved)
     played = []
-    saved = swap(sy, {"_play_freq": lambda hz, ms: played.append(int(hz)), "_speakers_busy": lambda: False})
+    saved = swap(sy, {"_play_freq": lambda hz, ms: played.append(int(hz)), "_poll_key": lambda: None, "_speakers_busy": lambda: False})
     try:
         texts = words(screen("piano", sy.piano, sy, tuple("zsxdcvgbhnjm") + ("q",)))
     finally:

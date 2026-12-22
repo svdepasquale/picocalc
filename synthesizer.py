@@ -21,7 +21,7 @@ from pico_utils import (
 )
 
 
-MODULE_VERSION = "2026-12-16.2"
+MODULE_VERSION = "2026-12-22.1"
 
 # ── audio ───────────────────────────────────────
 SAMPLE_RATE = 22050
@@ -581,9 +581,27 @@ def _tunes():
         demo(_TUNES[pos][0])
 
 
+def _typed(played, keys):
+    # Adds to `keys` (what waits to be played) the keys pressed while a note
+    # played. A held key comes every 100 ms, faster than its notes play, and
+    # they would go on for seconds after the release: a third one in a row is
+    # left out, and with four notes waiting one that is there twice already
+    # (two keys held). Different keys all play, however quick. Up to a key that
+    # is no note: what follows may be for the screen it opens.
+    while not keys or keys[-1] in _KEYS:
+        key = _poll_key()
+        if key is None:
+            break
+        if len(key) == 1:
+            key = key.lower()
+        if key not in _KEYS or (([played] + keys)[-2:] != [key, key] and (len(keys) < 4 or keys.count(key) < 2)):
+            keys.append(key)
+
+
 def piano():
     """Interactive piano: each key plays at once, no Enter."""
     gfx = _drawn()
+    keys = []  # typed while a note played
 
     def _show_piano():
         if gfx is not None:
@@ -614,7 +632,7 @@ def piano():
     _show_piano()
     try:
         while True:
-            key = _read_key()
+            key = keys.pop(0) if keys else _read_key()
             if key in (None, "q", "Q", "esc", "eof"):
                 break
             if len(key) == 1:
@@ -653,6 +671,9 @@ def piano():
                 _play_freq(_midi_freq((_oct + 1) * 12 + semi), _dur)
                 if gfx is not None:
                     _draw_key(gfx, key)
+                _typed(key, keys)
+                if keys and keys[-1] in ("q", "esc"):
+                    break
     except KeyboardInterrupt:
         pass
     finally:

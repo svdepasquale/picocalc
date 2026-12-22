@@ -316,6 +316,65 @@ def test_clock_live():
     check("hint printed once", text.count("any key"), 1)
 
 
+def _held(key, start, up):
+    # a key down from start to up, as the driver gives it: again every 100 ms after 300
+    return [(start, key)] + [(t, key) for t in range(start + 300, up, 100)]
+
+
+def test_piano_keeps_up_with_the_keys():
+    # each note blocks for its 200 ms: what is typed meanwhile waits
+    import synthesizer as sy
+
+    def play(*typed):
+        now = [0]
+        typed = sorted(sum(typed, [])) + [(20000, "q")]
+        notes = []
+
+        def poll():
+            return typed.pop(0)[1] if typed and typed[0][0] <= now[0] else None
+
+        def read():
+            now[0] = max(now[0], typed[0][0])
+            return typed.pop(0)[1]
+
+        def note(hz, ms):
+            notes.append((now[0], names[int(hz)]))
+            now[0] += ms
+
+        names = dict([(int(sy._midi_freq((sy._oct + 1) * 12 + semi)), key) for key, semi in sy._KEYS.items()])
+        saved = swap(sy, {"_play_freq": note, "_poll_key": poll, "_read_key": read, "_speakers_busy": lambda: False, "_clear_screen": lambda: None, "_screen_header": lambda *a: None, "print": lambda *a, **k: None})
+        try:
+            sy.piano()
+        finally:
+            unswap(sy, saved)
+        return notes, now[0]
+
+    def tune(*typed):
+        return "".join([key for when, key in play(*typed)[0]])
+
+    notes = play(_held("z", 0, 3000))[0]
+    check("a held key plays on", len(notes) > 12, True)
+    check("and stops when it is let go", notes[-1][0] <= 3200, True)
+    notes = play(_held("z", 0, 2000), _held("c", 50, 2000), _held("b", 90, 2000))[0]
+    check("three held keys too, soon after", notes[-1][0] <= 2000 + 5 * sy._dur, True)
+    notes = play(_held("Z", 0, 1500), [(1600, "x")])[0]
+    check("the next key right after it", (notes[-1][1], notes[-1][0] <= 1900), ("x", True))
+    check("a double tap plays twice", tune([(0, "z"), (150, "z")]), "zz")
+    check("of the next key too", tune([(0, "z"), (20, "x"), (170, "x")]), "zxx")
+    check("a run typed ahead", tune([(0, "z"), (50, "x"), (100, "c"), (150, "x"), (190, "z")]), "zxcxz")
+    for run in ("zxcvbnm", "zsxdcvgbhnjm", "zxcvbnmnbvcxz", "zzxxccvvbb"):
+        for ms in (40, 60, 100):
+            check("a quick run, {} ms a key".format(ms), tune([(i * ms, run[i]) for i in range(len(run))]), run)
+    for key in ("q", "esc"):
+        check("q and Esc at once", play(_held("z", 0, 900), [(950, "x"), (960, key)])[1] <= 1200, True)
+    volume = []
+    real = swap(sy, {"volume": volume.append})
+    try:
+        check("another key in its turn", (tune([(0, "z"), (50, "z"), (60, "up"), (70, "x")]), volume), ("zzx", [min(100, sy._vol + 10)]))
+    finally:
+        unswap(sy, real)
+
+
 def test_countdown_left_running():
     import clock_ntp as c
 
