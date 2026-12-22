@@ -13,7 +13,7 @@ from pico_utils import activity as _activity, screen_on as _screen_on, set_alarm
 from pico_utils import BCYAN, BYELLOW, GREY, GREEN, WHITE, BWHITE, BGREEN, BLACK, BLUE
 
 
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2026-12-22.1"
 NTP_HOST = "pool.ntp.org"
 NTP_TIMEOUT = 5
 MAX_NTP_RETRIES = 2
@@ -339,6 +339,7 @@ def _countdown_drawn(gfx, total, deadline=None):
             gfx.fill_rect(0, 80, gfx.WIDTH, 64, BLACK)
             gfx.title("TIME!", (gfx.WIDTH - 120) // 2, 88, BYELLOW, 3)
             if _LEFT_ON[0] is not None:  # the alarm had no time to
+                _set_alarm(None, None)  # nor may it later: the wait for the PIN runs it
                 _ring()
             _unlocked()  # it woke the screen: the PIN before more is drawn
             return True

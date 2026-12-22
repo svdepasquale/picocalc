@@ -447,6 +447,43 @@ def test_what_goes_on_under_it():
     session(body, Term())
 
 
+def test_countdown_over_with_the_screen_off():
+    # its end wakes the screen onto the lock: one ring, wherever in their
+    # 250 ms the services are
+    import clock_ntp
+
+    clock = [0]
+    rang = []
+
+    def wait(ms):
+        clock[0] += ms
+
+    def beep():
+        rang.append(clock[0])
+        wait(600)
+
+    def body(guard, picture):
+        now = {"_ticks_ms": lambda: clock[0], "_beep": beep, "_screen_header": lambda *a: None, "_footer": lambda *a: None}
+        saved = swap(clock_ntp, now)
+        times = swap(pu, {"ticks_ms": lambda: clock[0], "sleep_ms": wait})
+        try:
+            for phase in range(0, 250, 50):
+                clock[0] = 10000
+                pu._terminal().texts[:] = [list(PIN.encode())]
+                pu._terminal().idle = 0
+                pu.activity()
+                pu.screen_off()
+                pu._IDLE[1] = clock[0] - phase
+                del rang[:]
+                check("over", (clock_ntp._countdown_drawn(gfx, 1), guard.shown), (True, False))
+                check("one ring, on time, phase {}".format(phase), [11000 <= at <= 11250 for at in rang], [True])
+        finally:
+            unswap(pu, times)
+            unswap(clock_ntp, saved)
+
+    session(body, Term())
+
+
 def test_an_app_that_wakes_the_screen():
     # transfer asks on the PicoCalc: after the PIN, not over the lock
     import transfer
