@@ -192,4 +192,56 @@ def test_place():
         rm_tmp(BOOK)
 
 
+# ── tools/to_text.py: the computer's side of a book ─
+
+_PAGES = {
+    "table": (b"<p>Names</p><table><tr><td>Rossi</td><td>42</td><th>Roma</th></tr></table>", "Names\n\nRossi 42 Roma\n"),
+    # Latin-1 as browsers read it: with Windows' quotes
+    "latin": (b'<html><head><meta http-equiv=Content-Type content="text/html; charset=iso-8859-1"></head><body><p>La citt\xe0 \x93perch\xe9\x94</p></body>', "La citt\u00e0 \u201cperch\u00e9\u201d\n"),
+    "greek": (b'<?xml version="1.0" encoding="iso-8859-7"?><html><body><p>\xe1\xe2\xe3</p></body></html>', "\u03b1\u03b2\u03b3\n"),
+    "not_utf16": (b"<meta charset=utf-16><p>citt\xc3\xa0</p>", "citt\u00e0\n"),
+    # the mark at the start is right, not the tag left from before
+    "marked": (b'\xef\xbb\xbf<meta charset="iso-8859-1"><p>La citt\xc3\xa0</p>', "La citt\u00e0\n"),
+    "undeclared": (b"<p>La citt\xe0</p>", "La citt\u00e0\n"),
+    "unknown": (b"<meta charset=x-none><p>La citt\xc3\xa0</p>", "La citt\u00e0\n"),
+    # one bad byte costs one character, not every accent
+    "broken": (b'<meta charset="UTF-8"><p>citt\xc3\xa0 \xff perch\xc3\xa9</p>', "citt\u00e0 \ufffd perch\u00e9\n"),
+    "no_end_of_head": (b"<html><head><title>T</title><style>p{}</style><body><p>Text</p></body></html>", "Text\n"),
+    "no_body_tag": (b"<html><head><title>T</title><h1>One</h1><p>Text", "ONE\n\nText\n"),
+}
+
+
+def test_pages_to_text():
+    try:
+        import subprocess
+        import zipfile
+    except ImportError:  # MicroPython: the tool runs on a computer
+        return
+    folder = HERE + "/_tmp_pages"
+    rm_tree(folder) if "_tmp_pages" in os.listdir(HERE) else None
+    os.mkdir(folder)
+    try:
+        for name in _PAGES:
+            with open(folder + "/" + name + ".html", "wb") as f:
+                f.write(_PAGES[name][0])
+        with zipfile.ZipFile(folder + "/book.epub", "w") as book:
+            book.writestr("META-INF/container.xml", '<container><rootfile full-path="b/book.opf"/></container>')
+            book.writestr("b/book.opf", '<p xmlns="o"><item id="a" href="a.xhtml"/><itemref idref="a"/></p>')
+            book.writestr("b/a.xhtml", b"<html><head><title>T</title></head><body><p>citt\xc3\xa0 \xff</p></body></html>")
+        files = [folder + "/" + name for name in sorted(os.listdir(folder))]
+        done = subprocess.run([sys.executable, HERE + "/../tools/to_text.py"] + files, capture_output=True)
+        check("no file refused", done.stderr.decode(), "")
+        want = dict([(name, _PAGES[name][1]) for name in _PAGES])
+        want["book"] = "citt\u00e0 \ufffd\n"
+        for name in sorted(want):
+            try:
+                with open(folder + "/" + name + ".txt", encoding="utf-8") as f:
+                    got = f.read()
+            except OSError:
+                got = None
+            check("page " + name, got, want[name])
+    finally:
+        rm_tree(folder)
+
+
 run(globals())

@@ -9,8 +9,10 @@ wraps them. A book with copy protection can't be read and is said so. Only
 Python's own library.
 """
 
+import codecs
 import html.parser
 import posixpath
+import re
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -19,7 +21,8 @@ from pathlib import Path
 
 BLOCKS = {"p", "div", "li", "blockquote", "tr", "section", "article", "figcaption", "dt", "dd", "pre"}
 TITLES = {"h1", "h2", "h3", "h4", "h5", "h6"}
-SKIP = {"script", "style", "head", "title", "svg", "rt"}
+# not "head": its </head> may be left out, and what text it has is in these
+SKIP = {"script", "style", "title", "svg", "rt"}
 
 
 class Page(html.parser.HTMLParser):
@@ -46,6 +49,8 @@ class Page(html.parser.HTMLParser):
                 self.words.append("- ")
         elif tag in ("br", "hr"):
             self.flush()
+        elif tag in ("td", "th"):
+            self.words.append(" ")
 
     def handle_startendtag(self, tag, attrs):
         if tag in ("br", "hr"):
@@ -62,11 +67,33 @@ class Page(html.parser.HTMLParser):
             self.words.append(data)
 
 
-def page_lines(data):
+def page_lines(text):
     page = Page()
-    page.feed(data.decode("utf-8", "replace"))
+    page.feed(text)
     page.flush()
     return page.lines
+
+
+def decode(data):
+    """An HTML file in UTF-8 if it starts with its mark, else in the encoding it
+    declares, else in UTF-8, or in Windows' Latin-1 when it is not that."""
+    if data.startswith(codecs.BOM_UTF8):  # wins over the tag, as in browsers
+        return data.decode("utf-8-sig", "replace")
+    declared = re.search(rb"""<(?:meta[^>]*charset|\?xml[^>]*encoding)\s*=\s*["']?\s*([\w.:-]+)""", data[:1024], re.I)
+    if declared:
+        try:
+            name = codecs.lookup(declared.group(1).decode()).name
+            if name in ("iso8859-1", "ascii"):  # as browsers do
+                name = "cp1252"
+            elif name.startswith("utf-16"):  # not if the words above were read
+                name = "utf-8"
+            return data.decode(name, "replace")
+        except (LookupError, UnicodeError):  # none that Python knows
+            pass
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", "replace")
 
 
 def epub_lines(path):
@@ -84,7 +111,7 @@ def epub_lines(path):
             href = urllib.parse.unquote(items.get(ref, "").split("#")[0])
             name = posixpath.normpath(posixpath.join(posixpath.dirname(root), href))
             if name in names:
-                lines += page_lines(book.read(name))
+                lines += page_lines(book.read(name).decode("utf-8", "replace"))
         return lines
 
 
@@ -107,7 +134,7 @@ def main():
         try:
             if out.exists():
                 raise ValueError("there is already a " + out.name)
-            lines = epub_lines(path) if path.suffix.lower() == ".epub" else page_lines(path.read_bytes())
+            lines = epub_lines(path) if path.suffix.lower() == ".epub" else page_lines(decode(path.read_bytes()))
             text = "\n".join(squeeze(lines)).strip() + "\n"
             if len(text) < 2:
                 raise ValueError("no text in it")
