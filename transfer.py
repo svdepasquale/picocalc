@@ -30,7 +30,7 @@ except ImportError:
     import json
 
 
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2026-12-22.1"
 PORT = 80
 SD_ROOT = "/sd"
 MAX_UPLOAD = 64 * 1024 * 1024
@@ -64,30 +64,33 @@ _REASONS = {200: "OK", 400: "Bad Request", 401: "Unauthorized", 404: "Not Found"
 PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>PicoCalc SD</title><style>body{font:15px system-ui,sans-serif;margin:1em auto;max-width:42em;padding:0 1em}
 table{border-collapse:collapse;width:100%}td{padding:.3em;border-bottom:1px solid #ccc}td.n{text-align:right;white-space:nowrap}
-progress{width:100%}input,select,button{font:inherit}</style>
+progress{width:100%}#msg{white-space:pre-line}input,select,button{font:inherit}</style>
 <h3>PicoCalc SD card</h3>
 <p><input id=pin size=7 placeholder=PIN inputmode=numeric autocomplete=off> <select id=dir></select> <button id=go>Open</button></p>
 <p><input type=file id=f multiple> <button id=up>Upload</button></p><progress id=p max=1 value=0></progress>
 <p id=msg></p><table id=t></table>
 <script>
-var $=function(i){return document.getElementById(i)};
+var $=function(i){return document.getElementById(i)},bad=[];
 function say(t){$('msg').textContent=t}
+function why(x){var t=x.responseText;try{t=JSON.parse(t).error||t}catch(e){}return x.status?t||'error '+x.status:'network error'}
+function done(n,x){var ok=x.status==200,t=n+': '+(ok?'done':why(x));if(!ok)bad.push(t);say(t)}
+function end(t){say(bad.length?t+' - not done:\\n'+bad.join('\\n'):t)}
 function api(m,u,b,cb,pr){var x=new XMLHttpRequest(),w;function t(){clearTimeout(w);w=setTimeout(function(){say('Waiting... if the PicoCalc asks, y there allows it')},1500)}
 x.open(m,u);x.setRequestHeader('X-PIN',$('pin').value);x.upload.onprogress=function(e){t();if(pr)pr(e)};
-x.onload=function(){clearTimeout(w);cb(x)};x.onerror=function(){clearTimeout(w);say('network error')};t();x.send(b)}
+x.onload=x.onerror=function(){clearTimeout(w);cb(x)};t();x.send(b)}
 function q(n){return 'dir='+encodeURIComponent($('dir').value)+(n==null?'':'&name='+encodeURIComponent(n))}
-function ls(){api('GET','/api/ls?'+q(),null,function(x){if(x.status!=200){say(x.responseText);return}
+function ls(){api('GET','/api/ls?'+q(),null,function(x){if(x.status!=200){end(why(x));return}
 var d=JSON.parse(x.responseText),s=$('dir'),t=$('t');
 if(!s.options.length){d.dirs.forEach(function(n){var o=document.createElement('option');o.value=n;o.textContent=n||'(card)';s.appendChild(o)});s.value=d.dir}
 while(t.firstChild)t.removeChild(t.firstChild);
 d.files.forEach(function(e){var r=t.insertRow(),a=document.createElement('a'),b=document.createElement('button'),c;
 a.textContent=e[0];a.href='/api/get?'+q(e[0])+'&pin='+encodeURIComponent($('pin').value);a.download=e[0];r.insertCell().appendChild(a);
 c=r.insertCell();c.className='n';c.textContent=(e[1]/1024).toFixed(1)+' KB';b.textContent='delete';
-b.onclick=function(){if(confirm('Delete '+e[0]+'?'))api('DELETE','/api/rm?'+q(e[0]),null,function(x){say(x.responseText);ls()})};
-r.insertCell().appendChild(b)});say(d.files.length+' files'+(d.more?' (the first ones)':''))})}
-$('go').onclick=ls;$('dir').onchange=ls;
-$('up').onclick=function(){var fs=$('f').files,i=0;(function next(){if(i>=fs.length){ls();return}var f=fs[i++];
-api('PUT','/api/put?'+q(f.name),f,function(x){say(f.name+': '+x.responseText);$('p').value=0;next()},
+b.onclick=function(){if(!confirm('Delete '+e[0]+'?'))return;bad=[];api('DELETE','/api/rm?'+q(e[0]),null,function(x){done(e[0],x);ls()})};
+r.insertCell().appendChild(b)});end(d.files.length+' files'+(d.more?' (the first ones)':''))})}
+$('go').onclick=$('dir').onchange=function(){bad=[];ls()};
+$('up').onclick=function(){var fs=$('f').files,i=0;bad=[];(function next(){if(i>=fs.length){ls();return}var f=fs[i++];
+api('PUT','/api/put?'+q(f.name),f,function(x){done(f.name,x);$('p').value=0;next()},
 function(e){$('p').value=e.total?e.loaded/e.total:0})})()};
 </script>
 """

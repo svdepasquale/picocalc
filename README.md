@@ -907,7 +907,8 @@ today, `q` back. `cal.easter(2027)`, `cal.holidays(2027)` and
 screen is up the PicoCalc serves the SD card on the local network: open
 the address it shows (`http://<its IP>/`) in a browser on the same Wi-Fi,
 type the PIN shown on the PicoCalc, pick a folder, then download, upload
-(several files, with a progress bar) or delete. The first time a computer
+(several files, with a progress bar) or delete; what failed is listed at the
+end, with the reason. The first time a computer
 asks, the PicoCalc asks you: `y` allows that computer until the server
 closes, another key refuses it. Every upload of code (`.py`, `.mpy`: the
 files Apps and Files can run) asks again, with its name. `q` closes it, also in

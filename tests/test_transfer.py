@@ -85,6 +85,64 @@ def test_head_limits():
     check("parsed", got, ("PUT", "/api/put", "dir=music", {"x-pin": "1", "content-length": "5"}))
 
 
+# The page's script over a made-up document and server, for node: a name with
+# "full" is refused, one with "net" gets no answer, nothing does when `down`.
+# Prints the last message and the requests of each step.
+_NODE = r"""
+const el={},out=[];let down=false,sent=[],last='';const card=['old.wav'];
+function mk(){const e={options:[],rows:[],firstChild:null,appendChild(o){e.options.push(o);e.child=o},
+ insertRow(){const r=[];e.rows.push(r);return{insertCell(){const c=mk();r.push(c);return c}}}};return e}
+const doc={createElement:mk,getElementById(i){if(!el[i]){el[i]=mk();
+ if(i=='msg')Object.defineProperty(el[i],'textContent',{set(t){last=t}})}return el[i]}};
+class Xhr{constructor(){this.upload={};this.status=0;this.responseText=''}setRequestHeader(){}
+ open(m,u){this.m=m;this.n=decodeURIComponent((u.match(/name=([^&]*)/)||[,''])[1])}
+ answer(s,o){this.status=s;this.responseText=JSON.stringify(o);this.onload()}
+ send(){sent.push(this.m+' '+this.n);if(down||/net/.test(this.n))return this.onerror();
+ if(/full/.test(this.n))return this.answer(500,{error:'no room'});
+ if(this.m=='GET')return this.answer(200,{dirs:[''],dir:'',files:card.map(n=>[n,1])});
+ if(this.m=='PUT')card.push(this.n);this.answer(200,{})}}
+const $=new Function('document','XMLHttpRequest','confirm','setTimeout','clearTimeout',PAGE+';return $')(doc,Xhr,()=>true,()=>0,()=>0);
+function step(f){sent=[];f();out.push([last,sent])}
+function up(names){$('f').files=names.map(n=>({name:n}));$('up').onclick()}
+function del(name){el.t.rows=[];$('go').onclick();sent=[];el.t.rows.filter(r=>r[0].child.textContent==name)[0][2].child.onclick()}
+step(()=>up(['a.wav','full.wav','net.wav','c.wav']));
+step(()=>$('go').onclick());
+step(()=>del('a.wav'));
+card.push('full.mp3');step(()=>del('full.mp3'));
+step(()=>$('dir').onchange());
+down=true;step(()=>up(['d.wav']));
+console.log(JSON.stringify(out));
+"""
+
+
+def test_page_says_what_failed():
+    # what was not saved or deleted stays under the count of the files
+    try:
+        from shutil import which
+        from subprocess import run as run_node
+
+        node = which("node")
+    except ImportError:  # MicroPython
+        node = None
+    if not node:
+        return
+    script = transfer.PAGE.split("<script>")[1].split("</script>")[0]
+    done = run_node([node, "-e", "const PAGE=" + transfer.json.dumps(script) + ";" + _NODE], capture_output=True)
+    if done.returncode:
+        check("the script runs", done.stderr.decode(), "")
+        return
+    want = (
+        ["3 files - not done:\nfull.wav: no room\nnet.wav: network error", ["PUT a.wav", "PUT full.wav", "PUT net.wav", "PUT c.wav", "GET "]],
+        ["3 files", ["GET "]],
+        ["3 files", ["DELETE a.wav", "GET "]],
+        ["4 files - not done:\nfull.mp3: no room", ["DELETE full.mp3", "GET "]],
+        ["4 files", ["GET "]],
+        ["network error - not done:\nd.wav: network error", ["PUT d.wav", "GET "]],
+    )
+    for got, expected in zip(transfer.json.loads(done.stdout.decode()), want):
+        check("the page after " + expected[1][0], got, expected)
+
+
 def test_page_pin_and_lockout():
     fresh_card()
     state = new_state()
