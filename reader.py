@@ -14,7 +14,7 @@ from pico_utils import ticks_ms as _ticks_ms, ticks_diff as _ticks_diff
 from pico_utils import BLUE, GREY
 
 
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2026-12-22.1"
 PIECE = 2048  # bytes wrapped at once: a page of 22 rows is 1,144 characters
 BLOCK = 3 * PIECE  # bytes read from the file at once
 PARAGRAPH = 4 * PIECE  # how far back the start of a paragraph is looked for
@@ -121,12 +121,13 @@ def split(data, width=DISPLAY_WIDTH, words=True, most=10000):
         at = i
         while True:
             end = _cut(text, start, width, words)
-            if end >= len(text):
-                out.append((text[start:], min(size, stop + 1)))
-                break
             part = text[start:end]
+            line = part.rstrip(" ") if words else part  # a space past a full row scrolled the page
+            if end >= len(text):
+                out.append((line, min(size, stop + 1)))
+                break
             at += len(part) if single else len(part.encode())
-            out.append((part.rstrip(" ") if words else part, at))
+            out.append((line, at))
             if len(out) > most:
                 return out
             start = end

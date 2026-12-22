@@ -46,6 +46,8 @@ def test_split():
     check("code cut at the width", reader.split(b"    ab cd\n\nx", 6, False), [("    ab", 6), (" cd", 10), ("", 11), ("x", 12)])
     check("crlf", reader.split(b"a\r\nb\r\n", 9), [("a", 3), ("b", 6)])
     check("latin-1 as ?", reader.split(b"caff\xe8 latte", 5), [("caff?", 6), ("latte", 11)])
+    check("a full row, then the paragraph's last space", reader.split(b"aaa bbbb \ncc ", 8), [("aaa bbbb", 10), ("cc", 13)])
+    check("code keeps its spaces, on a row of their own", reader.split(b"abcdefgh ", 8, False), [("abcdefgh", 8), (" ", 9)])
     check("bytes, not characters", reader.split("è è è".encode(), 3), [("è è", 6), ("è", 8)])
 
 
