@@ -1285,10 +1285,7 @@ def save_json(filepath, data):
     try:
         with open(tmp, "w") as f:
             json.dump(data, f)
-            try:
-                f.flush()
-            except Exception:
-                pass
+            f.flush()  # littlefs says a failed sync here only: close() is silent
     except Exception as e:
         print("Save err:", e)
         return False

@@ -138,6 +138,39 @@ def test_save_json_round_trip():
     rm_tmp(TMP)
 
 
+def test_save_json_failed_flush():
+    # littlefs says at the flush that the data did not reach the flash, and
+    # nothing at the close: the new file must not take the old one's place
+    class Unsynced(pu._IOBase):
+        def __init__(self, path, mode):
+            self.file = open(path, mode)
+
+        def write(self, data):
+            return len(data)
+
+        def flush(self):
+            raise OSError(28)
+
+        def close(self):
+            self.file.close()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            self.close()
+
+    said = []
+    pu.save_json(TMP, {"a": 1})
+    saved = swap(pu, {"open": Unsynced, "print": lambda *a: said.append(a[0])})
+    try:
+        check("not saved", pu.save_json(TMP, {"a": 2}), False)
+    finally:
+        unswap(pu, saved)
+    check("said, the old one whole", (said, pu.load_json(TMP)), (["Save err:"], {"a": 1}))
+    rm_tmp(TMP)
+
+
 def test_settings_defaults_and_types():
     saved = (pu.SETTINGS_FILE, pu._SETTINGS[0])
     pu.SETTINGS_FILE = TMP
