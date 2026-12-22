@@ -27,7 +27,7 @@ except ImportError:
     import json
 
 
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2026-12-22.1"
 USER_AGENT = "PicoCalc"
 TIMEOUT = 15
 MAX_BYTES = 65536  # what .content reads at most
@@ -417,8 +417,10 @@ def read_head(raw):
     """(status, reason, headers) from the stream; header names lowercase."""
     line = raw.readline(MAX_HEAD)  # capped: a line with no end would fill the heap
     used = len(line)
+    if not line:  # closed before it said anything
+        raise OSError("no answer")
     if not line.endswith(b"\n"):
-        raise ValueError("response head too big")
+        raise ValueError("response head too big" if used >= MAX_HEAD else "the answer is cut short")
     parts = line.split(None, 2)
     if len(parts) < 2 or not parts[0].startswith(b"HTTP/"):
         raise ValueError("not an HTTP response")
@@ -436,7 +438,7 @@ def read_head(raw):
         if not line or line in (b"\r\n", b"\n"):
             break
         if not line.endswith(b"\n"):
-            raise ValueError("response head too big")
+            raise ValueError("the answer is cut short")
         colon = line.find(b":")
         if colon > 0:
             headers[_text(line[:colon]).strip().lower()] = _text(line[colon + 1 :]).strip()

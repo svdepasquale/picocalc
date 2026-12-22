@@ -242,6 +242,23 @@ def test_caps_and_refusals():
     check("nor an Anthropic key", got, "refused: a key over plain http to api.anthropic.com")
 
 
+def test_heads_cut_short():
+    # closed before the answer is no answer too big
+    long = b"X" * (2 * pico_net.MAX_HEAD)
+    for data, want in (
+        (b"", (OSError, "no answer")),
+        (b"HTTP/1.1 200 OK", (ValueError, "the answer is cut short")),
+        (b"HTTP/1.1 200 OK\r\nContent-Le", (ValueError, "the answer is cut short")),
+        (long, (ValueError, "response head too big")),
+        (b"HTTP/1.1 200 OK\r\nA: " + long, (ValueError, "response head too big")),
+    ):
+        try:
+            got = pico_net.read_head(io.BytesIO(data))
+        except Exception as error:
+            got = (type(error), pu.net_error(error))
+        check("a head of {} bytes".format(len(data)), got, want)
+
+
 def test_verify_policy():
     key = {"Authorization": "Bearer k"}
     table = (
