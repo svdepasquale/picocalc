@@ -1339,17 +1339,12 @@ def http_module():
 
 def http_request(requests, method, url, timeout=HTTP_TIMEOUT, **kwargs):
     # MicroPython's socket module has no setdefaulttimeout(), so the timeout
-    # must travel with each request; very old urequests builds lack the kwarg.
+    # must travel with each request.
     headers = dict(kwargs.get("headers") or {})
     if "User-Agent" not in headers:
         headers["User-Agent"] = USER_AGENT
     kwargs["headers"] = headers
-    try:
-        return requests.request(method, url, timeout=timeout, **kwargs)
-    except TypeError as error:
-        if "keyword" not in str(error):
-            raise
-        return requests.request(method, url, **kwargs)
+    return requests.request(method, url, timeout=timeout, **kwargs)
 
 
 # OSError args[0] from the device's network stack: lwIP errnos with Linux
@@ -1628,7 +1623,7 @@ POWER_KEY = 0x91  # the keyboard MCU's code for a short press of the power butto
 
 _IDLE = [ticks_ms(), 0]  # ticks of the last key, of the last services run
 _DIM = [None]  # the backlight level to go back to, while dimmed
-_OFF = [None]  # screen off: [palette, backlight, keyboard light, since, unused, network]
+_OFF = [None]  # screen off: [palette, backlight, keyboard light, since, _wifi_sleep()'s answer]
 _HOOKS = []  # background services
 _GUARD = [None]  # lock.Guard, while a PIN is set and the launcher runs
 LOCK_OFF_MS = 30000  # the lock on the screen goes off after this long without a key
@@ -1729,8 +1724,8 @@ def _services(now, waiting):
             _dim()
     else:
         since = ticks_diff(now, off[3])
-        if waiting and off[5] is None and current["wifi_sleep"] and since >= WIFI_SLEEP_MS:
-            off[5] = _wifi_sleep()
+        if waiting and off[4] is None and current["wifi_sleep"] and since >= WIFI_SLEEP_MS:
+            off[4] = _wifi_sleep()
     check_alarm(now)
     for fn in list(_HOOKS):
         try:
@@ -1825,7 +1820,7 @@ def screen_off():
         backlight(DIM_LEVEL)
     if keys:
         keyboard_light(0)
-    _OFF[0] = [palette, level, keys, ticks_ms(), False, None]
+    _OFF[0] = [palette, level, keys, ticks_ms(), None]
     guard = _GUARD[0]
     if guard is not None and guard.shown:
         guard.hide()  # under the black: the app goes on, as with no lock
@@ -1852,8 +1847,8 @@ def screen_on():
         backlight(off[1])
     if off[2]:
         keyboard_light(off[2])
-    if off[5]:
-        _wifi_wake(off[5])
+    if off[4]:
+        _wifi_wake(off[4])
     _IDLE[0] = ticks_ms()
 
 

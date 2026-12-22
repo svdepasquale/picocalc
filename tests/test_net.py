@@ -13,13 +13,10 @@ except ImportError:  # on the device tools/test_device.sh puts harness.py in fro
 
 
 class FakeRequests:
-    def __init__(self, reject_timeout=False):
+    def __init__(self):
         self.calls = []
-        self.reject_timeout = reject_timeout
 
     def request(self, method, url, **kw):
-        if self.reject_timeout and "timeout" in kw:
-            raise TypeError("unexpected keyword argument 'timeout'")
         self.calls.append((method, url, kw))
         return "resp"
 
@@ -28,9 +25,14 @@ def test_http_request_timeout():
     req = FakeRequests()
     pu.http_request(req, "GET", "http://x", headers={"a": "b"})
     check("timeout passed", req.calls[0][2].get("timeout"), pu.HTTP_TIMEOUT)
-    old = FakeRequests(reject_timeout=True)
-    check("old urequests fallback", pu.http_request(old, "GET", "http://x"), "resp")
-    check("fallback drops timeout", "timeout" in old.calls[0][2], False)
+    # whatever it raises, a request goes out once: a question to the AI is paid for
+    req = FailingRequests(TypeError("unexpected keyword argument 'x'"))
+    try:
+        pu.http_request(req, "POST", "http://x")
+        said = ""
+    except TypeError as error:
+        said = str(error)
+    check("an error of the client's is told, not tried again", (req.calls, "keyword" in said), (1, True))
 
 
 def test_http_module_is_the_toolkits():

@@ -476,7 +476,7 @@ def test_off_key_wait_feeds_the_tick():
             },
         )
         try:
-            pu._OFF[0] = [None, None, None, clock[0], False, None]
+            pu._OFF[0] = [None, None, None, clock[0], None]
             fed = key_wait(feed)
             check("screen off, a tick to feed: a pass every 10 ms", (fed[0] >= 90, fed[1], fed[2]), (True, 10, 10))
             bare = key_wait(None)
@@ -525,7 +525,7 @@ def test_input_waits_do_the_idle_work():
         pu.add_service(polls_keys)
         pu._IDLE[1] = long_ago
         check("a host seen in there stays in there", term.readinto(buf), 0)
-        pu._OFF[0] = [None, None, None, pu.ticks_ms(), False, None]
+        pu._OFF[0] = [None, None, None, pu.ticks_ms(), None]
         term = pu._ScreenTerm(QuietTerm(b"\x1b[A"))
         check("the arrow that wakes the screen goes whole", (term.readinto(buf), pu.screen_is_off(), term._term.keys), (None, False, []))
         power = bytes((pu.POWER_KEY,))
