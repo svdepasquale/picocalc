@@ -1,13 +1,16 @@
 name: Tests
 
 # The host checks in tests/test_*.py (one file per area, over tests/harness.py),
-# on CPython and on MicroPython's unix port. There is nothing to build: the
-# toolkit is plain .py files copied to the Pico, which compiles them itself. The
-# display, keyboard and audio are tested on the device only.
+# on CPython and on MicroPython's unix port. The display, keyboard and audio are
+# tested on the device only.
+# A tag vYYYY.MM.DD (a second one that day: vYYYY.MM.DD.2) also makes a draft
+# release once they pass: `git tag v2026.12.18 && git push origin v2026.12.18`.
+# Its notes are written, and the draft published, by hand.
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -60,3 +63,53 @@ jobs:
             ~/micropython-bin/micropython "$file" || status=1
           done
           exit $status
+
+  # The toolkit's zip (compiled as tools/deploy.sh does), then the firmware and
+  # its licences as the latest release has them, and the SHA-256 of all three.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [cpython, micropython]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # gh release create
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The .mpy files are for the firmware in the release: raise this together
+      # with MICROPYTHON_VERSION, and put the new UF2 in that draft by hand, with
+      # its line in SHA256SUMS.
+      - name: Install mpy-cross
+        run: |
+          echo "mpy-cross==1.29.0.post2 --hash=sha256:026f088706e7a4b19817ede9c22a9086e0dd837d58ec27243cd0bd742b3b6bde" > "$RUNNER_TEMP/mpy-cross.txt"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --no-deps --only-binary :all: --require-hashes -r "$RUNNER_TEMP/mpy-cross.txt"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - name: Build the zip
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          day=${TAG#v} day=${day/./-} day=${day/./-} # v2026.12.18.2 -> 2026-12-18.2
+          echo "DAY=$day" >> "$GITHUB_ENV"
+          out="$RUNNER_TEMP/picocalc-toolkit"
+          mkdir dist "$out"
+          for file in *.py; do # by its bare name: the .mpy carries it
+            case $file in
+              main.py | go.py | default_style.py) cp "$file" "$out/" ;;
+              *) mpy-cross -march=armv7emsp -o "$out/${file%.py}.mpy" "$file" ;;
+            esac
+          done
+          cp THIRD-PARTY.md "$out/"
+          cd "$RUNNER_TEMP"
+          zip -rX "$GITHUB_WORKSPACE/dist/picocalc-toolkit-$day.zip" picocalc-toolkit
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.uf2' --pattern THIRD-PARTY-LICENSES.txt
+          sha256sum -- *.zip *.uf2 THIRD-PARTY-LICENSES.txt > SHA256SUMS
+          gh release create "$TAG" ./*.zip ./*.uf2 THIRD-PARTY-LICENSES.txt SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "PicoCalc Toolkit $DAY" --generate-notes
