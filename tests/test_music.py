@@ -552,6 +552,90 @@ def test_music_player_interrupted():
         _bg_teardown(saved, modules)
 
 
+def test_music_volume_is_kept():
+    # over an unload of the module, in settings.json; written with the speakers
+    # silent only, and not from the tick or the alarm, which run in games too
+    import music
+
+    def kept():
+        return (pu.load_json(TMP) or {}).get("volume")
+
+    state = (pu._SETTINGS[0], pu.SETTINGS_FILE, list(pu._HOOKS), music._volume)
+    pu.SETTINGS_FILE = TMP
+    pu._HOOKS[:] = []
+    playing = []
+    try:
+        pu._SETTINGS[0] = dict(pu.SETTINGS_DEFAULTS, dim_s=0, sleep_s=0)
+        music.volume(10)
+        _play_sim(10 * 256, 4000, 200, keys=[(300, "q")])
+        check("as it was: nothing written", kept(), None)
+        late = {"_status": lambda *args: playing.append(kept())}
+        _play_sim(10 * 256, 4000, 200, keys=[(200, "-"), (300, "-"), (400, "q")], extra=late)
+        check("written once the track is over", (playing[-1], kept()), (None, 8))
+        del sys.modules["music"]
+        check("a new copy starts from there", __import__("music").volume(), 8)
+        for wrong, want in ((99, music.VOLUME_MAX), (-3, 0)):
+            pu._SETTINGS[0]["volume"] = wrong
+            del sys.modules["music"]
+            check("a wrong one in the file", __import__("music").volume(), want)
+        pu._SETTINGS[0]["volume"] = 8
+        sys.modules["music"] = music
+
+        def left_with_b(volume):
+            music._bg_start(music.Player("/sd/music/a.wav", "a").start(), [("a", "/sd/music/a.wav", 10)], 0)
+            music.volume(volume)
+
+        sim, files, saved, modules = _bg_setup(3 * 256, 4000, 200)
+        try:
+            left_with_b(5)
+            while music._BG[0] is not None:
+                sim.run(5000)
+                music._bg_tick()
+            check("over by itself: not from the tick", kept(), 8)
+            pu._services(pu.ticks_ms(), True)
+            check("at the next key wait", (kept(), pu._HOOKS), (5, []))
+            left_with_b(4)
+            check("a countdown stops it, not from the alarm", (music.make_way(), kept()), (True, 5))
+            left_with_b(3)
+            pu._services(pu.ticks_ms(), True)
+            check("nor under the next track", kept(), 5)
+            music.background_stop()
+            check("left to the REPL: at once", kept(), 3)
+        finally:
+            _bg_teardown(saved, modules)
+
+        # the Music app itself: q saves it, b does not
+        sim, files, saved, modules = _bg_setup(40 * 256, 4000, 200)
+        pressed = ["-", "q", "-", "b"]
+        picks = [("enter", 0), ("q", 0), ("enter", 0)]
+        busy = []
+
+        def key():
+            sim.run(300)
+            return pressed.pop(0)
+
+        def keep(name, value):
+            busy.append([dma.busy for dma in sim.dmas])
+            return pu.set_setting(name, value)
+
+        app = {"_pick": lambda title, labels, hints=None, pos=0: picks.pop(0), "_poll_key": key, "_set_setting": keep}
+        app.update({"songs": lambda: [("a", "/sd/music/a.wav", 10)], "_screen_header": lambda *args: None})
+        more = swap(music, app)
+        try:
+            music.player()
+            check("q in the app: kept, with the speakers silent", (kept(), busy), (2, [[False, False]]))
+            music.player()
+            check("b: not while it plays on", (music.volume(), kept(), pressed), (1, 2, []))
+        finally:
+            music.background_stop()
+            unswap(music, more)
+            _bg_teardown(saved, modules)
+    finally:
+        sys.modules["music"] = music
+        pu._SETTINGS[0], pu.SETTINGS_FILE, pu._HOOKS[:], music._volume = state
+        rm_tmp(TMP)
+
+
 def test_music_background_stop():
     import music
 

@@ -22,12 +22,13 @@ from pico_utils import screen_header as _screen_header, sleep_ms as _sleep_ms
 from pico_utils import ticks_diff as _ticks_diff, ticks_ms as _ticks_ms
 from pico_utils import wait_key as _wait_key
 from pico_utils import set_status_extra as _set_status_extra, set_tick as _set_tick
+from pico_utils import add_service as _add_service, set_setting as _set_setting, settings as _settings
 from pico_utils import sort_by as _sort_by
 from pico_utils import drawn as _drawn, footer as _footer, preview_lines as _preview_lines
 from pico_utils import BCYAN, BGREEN, BLACK, BLUE, BRED, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2026-12-22.1"
 MUSIC_DIRS = ("/sd/music", "/sd")
 FRAMES = 4096  # samples per DMA buffer: 186 ms at 22,050 Hz
 STEP = 1024  # samples read and converted per pump step
@@ -48,7 +49,7 @@ _CSR, _DIV, _CC, _TOP_REG = 0x00, 0x04, 0x0C, 0x10
 _TOP = 1023  # 10-bit duty: 150 MHz / 1024 = 146 kHz carrier
 _MID = 512
 
-_volume = 10
+_volume = max(0, min(VOLUME_MAX, _settings()["volume"]))  # saved by _keep_volume()
 last_stats = {}  # of the last play_file(): frames, gaps, ms, rate
 
 
@@ -657,6 +658,15 @@ def _play_keys(p, background):
             _sleep_ms(5)
 
 
+def _keep_volume(now=0, waiting=True):
+    # The volume, if it changed, for the next time this module is loaded. With
+    # the speakers silent only: a save took up to 114 ms, a buffer holds 186
+    # (half that at 44,100 Hz).
+    if _BG[0] is None and not _FRONT[0] and _settings()["volume"] != _volume:
+        _set_setting("volume", _volume)
+    return False  # as a service: once
+
+
 def play_file(path, name=None):
     """Play one WAV file in the foreground. Returns "end", "next", "prev" or
     "quit". Space pauses, +/- volume, left/right track, q stops. No b: from
@@ -668,6 +678,7 @@ def play_file(path, name=None):
     finally:
         print("\x1b[?25h", end="")
         p.stop()
+        _keep_volume()
 
 
 # ── in the background ───────────────────────────
@@ -709,6 +720,7 @@ def _bg_tick():
         except Exception:
             pass
     _bg_clear()
+    _add_service(_keep_volume)  # not from here: the tick runs in games too
 
 
 def _bg_clear():
@@ -729,13 +741,14 @@ def make_way():
     if _FRONT[0]:
         _FRONT[1] = True
         return False
-    background_stop()
+    background_stop(False)  # an alarm's: it rings in games too
     return True
 
 
-def background_stop():
+def background_stop(keep=True):
     """Stop the music playing in the background (the launcher does it when
-    it leaves to the REPL)."""
+    it leaves to the REPL). keep=False: the volume is saved at the next key
+    wait, not now."""
     bg = _BG[0]
     if bg is None:
         return False
@@ -744,6 +757,10 @@ def background_stop():
         bg[0].stop()
     except Exception:
         pass
+    if keep:
+        _keep_volume()
+    else:
+        _add_service(_keep_volume)
     return True
 
 
@@ -796,6 +813,7 @@ def player(start=0):
                 if result != "back" and p is not None:
                     p.stop()
                     p = None
+                    _keep_volume()
             if failed is not None:
                 _screen_header("Music")
                 print("\r\n" + _paint("Can't play: {}".format(failed), BRED))

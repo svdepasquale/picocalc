@@ -132,7 +132,7 @@ These files are stored on the Pico's flash filesystem, not in the repo:
 - `/home_config.json` — `hue` (host, user: the bridge's key), `sonos` (host, name)
 - `/sd/news/` (or `/news`) — digests as text, `index.json`; `/sd/reading.json` — places in the texts; `/sd/battery.csv` — the battery's log; `/sd/speed_try` (or `/speed_try`) — starts at a saved speed that have not settled yet
 - `/sd/games.json` — the games' best scores, `sound` and `nokia` switches (`/games.json` on flash when there is no card, written only when a game is left, and merged into the card's file once a card is in; Snake's old `/snake.json` is read once, never written)
-- `/settings.json` — `theme`, `mhz`, `fast_screen`, brightness, keyboard light, `dim_s`, `sleep_s`, `wifi_sleep`, `autoconnect`, `wifi_last` (the network joined last, tried first), `pin` (length:salt:hash, "" for no lock)
+- `/settings.json` — `theme`, `mhz`, `fast_screen`, brightness, keyboard light, `dim_s`, `sleep_s`, `wifi_sleep`, `autoconnect`, `wifi_last` (the network joined last, tried first), `volume` (the music's; written only with the speakers silent), `pin` (length:salt:hash, "" for no lock)
 
 ## Testing
 

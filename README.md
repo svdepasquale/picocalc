@@ -127,7 +127,7 @@ Data files created automatically:
 - `/weather_config.json` → location (lat, lon, name)
 - `/miniflux_config.json` → Miniflux URL + API key, digest category (optional)
 - `/sd/games.json` → the games' best scores and switches (on flash, `/games.json`, when there is no card, joined to the card's once one is in; an old `/snake.json` is read once)
-- `/settings.json` → brightness, keyboard light, dim/screen-off delays, Wi-Fi at start, speed (Settings)
+- `/settings.json` → brightness, keyboard light, dim/screen-off delays, Wi-Fi at start, speed (Settings), the music's volume
 - `/homelab_config.json` → what Homelab looks at, with its tokens (you write it, see "Homelab")
 - `/home_config.json` → the Hue bridge with its key and the Sonos, as found
 - `/sd/news/` → the digests kept to read offline; `/sd/reading.json` → the places in the books; `/sd/battery.csv` → the battery's log
@@ -703,8 +703,8 @@ Full command list:
 `/sd/music` (and the card's root) on the speakers or the headphone jack.
 
 - the list shows every `.wav`; Enter plays from there to the end of the list
-- Space pauses, `+`/`-` (or ↑/↓) set the volume (0-16), ←/→ previous/next
-  track, `q` stops
+- Space pauses, `+`/`-` (or ↑/↓) set the volume (0-16; kept for the next time
+  once the music stops), ←/→ previous/next track, `q` stops
 - `b` keeps it playing **in the background**: back to the launcher, the
   playlist goes on while you use the other apps (the header shows a ► and
   Music's line the track). It is fed from every key wait, so an app that

@@ -1519,6 +1519,7 @@ SETTINGS_DEFAULTS = {
     "theme": "Ink",  # the screen's colours (themes.py)
     "mhz": 150,  # the processor's clock (speed.py), set at start
     "fast_screen": False,  # the panel's refresh at twice its pace (speed.py)
+    "volume": 10,  # the music's, 0-16
     "pin": "",  # the lock's PIN, sealed (lock.py); none: no lock
 }
 _SETTINGS = [None]
