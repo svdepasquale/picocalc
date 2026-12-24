@@ -57,7 +57,9 @@ For a Pico 2W in the PicoCalc, with ClockworkPi's MicroPython firmware.
    the toolkit included.
 2. Unzip `picocalc-toolkit-*.zip` from the same release and copy the files
    in its folder to the Pico's root with the PicoCalc switched on: Thonny's
-   Files panel, or `mpremote resume cp *.mpy *.py :` inside the folder.
+   Files panel, or `mpremote resume cp *.mpy *.py :` inside the folder. If the
+   toolkit is there as plain `.py` sources, delete those first: a `.py` wins
+   over the `.mpy` of the same name, so the old version would keep running.
 3. Switch the PicoCalc off and on: the launcher opens. `w`, then `c` joins
    a Wi-Fi network.
 
@@ -148,7 +150,7 @@ Transfer (also `t` in Files).
 - the apps are a grid of icons under a big clock: an app's key opens it, the
   arrows and Enter work too
 - under the grid a panel says what the highlighted app does, with a hint for
-  some (Wi-Fi state, AI model, weather city, open notes)
+  some (AI model, weather city, open notes, the track playing)
 - beside the clock: the date, Wi-Fi, battery, and a line with a countdown
   left running, else the track that plays, else the weather if read in the
   last hour, else the free memory
@@ -253,8 +255,8 @@ Menus, viewers and pagers react to single keys, no Enter:
 ## PicoCalc commands
 - `import wifi_manager as w`
 - `w.acs()` → saved-only connect
-- `w.ac()` → interactive setup: pick a network with one key, the password
-  is masked with `*`
+- `w.ac()` → interactive setup: joins a saved network in range, else lets you
+  pick one with one key; the password is masked with `*`
 - `w.st()` → print current Wi-Fi status
 - `w.saved()` → list saved networks
 - `w.forget(2)` / `w.forget('MyWifi')` → remove a saved network
@@ -264,9 +266,9 @@ Menus, viewers and pagers react to single keys, no Enter:
 - `w.help()` / `w.h()` → short command list
 
 On the screen (`w` in the launcher, or Settings → Wi-Fi): the network, its
-signal and addresses; `c` scans for a new one, `s` lists the saved ones, where
-Enter switches to a network (and back to the old one if it does not answer)
-and `d` forgets it.
+signal and addresses; `c`, when not connected, does what `w.ac()` does, `s`
+lists the saved ones, where Enter switches to a network (and back to the old
+one if it does not answer) and `d` forgets it.
 
 `r` there opens **Router**: is the internet up and since when, what the line
 allows, what goes through it now and a graph of the last minutes. It reads a
@@ -463,9 +465,9 @@ Order of use:
 	- `n.read(1)`
 
 Manual feed management from PicoCalc:
-- `n.add_feed('BBC', 'https://feeds.bbci.co.uk/news/world/rss.xml')`
+- `n.add_feed('Tech', 'https://feeds.bbci.co.uk/news/technology/rss.xml')`
 - `n.add_feed_prompt()`
-- `n.rm_feed(2)` or `n.rm_feed('BBC')`
+- `n.rm_feed(2)` or `n.rm_feed('Tech')`
 - `n.reset_feeds()`
 
 RSS config safety/performance notes:
@@ -492,7 +494,7 @@ Each feed download stops after 26 KB, enough for the first items.
 RSS command list:
 - `import rss_news as n`
 - `n.latest()` / `n.l()` → fetch and show previews from all feeds
-- `n.latest(1)` / `n.latest('CNN')` → fetch one feed only
+- `n.latest(1)` / `n.latest('ANSA')` → fetch one feed only
 - `n.view(1)` / `n.v(1)` → continuous news browser
 - `n.read(1)` / `n.r(1)` → show selected cached item details
 - `n.feeds()` / `n.f()` → list configured feeds
@@ -573,7 +575,8 @@ Timezone:
   switches by itself (EU rule: last Sunday of March and October, 01:00 UTC)
 - `c.set_utc_offset(1)` → CET (Central European Time)
 - `c.set_utc_offset(2)` → CEST (summer) or EET
-- `c.set_utc_offset(-5)` → US Eastern
+- `c.set_utc_offset(-5)` → US Eastern, winter time
+- `c.set_dst(False)` → no automatic summer time: the only rule it knows is the EU's
 - Saved to `clock_config.json`
 
 Timer/Stopwatch:
@@ -840,9 +843,9 @@ Commands:
 ### Reader
 Text files, the news and the AI's answers open in the same reader
 (`reader.py`): ↑/↓ a line, Space and `b` a page, `0`-`9` tenths of the text,
-Home/End, `/` finds a word, `q` closes. A file is read a piece at a time, so
+Home/End, `/` finds a word (in a file), `q` closes. A file is read a piece at a time, so
 its size does not matter (a 1 MB book opens like a note), and for files of
-8 KB or more the place is kept.
+8 KB or more on the card the place is kept.
 
 Books: `tools/to_text.py book.epub` on the computer makes a `book.txt` (EPUB
 without copy protection, or HTML); put it on the card with Transfer.
@@ -1046,18 +1049,18 @@ firmware; older driver builds keep it on flash. If yours is on flash, do
 - After `mpremote`/Thonny took over, the PicoCalc is at the REPL: `import go`, or switch it off and on.
 
 ## Known limitations
-- **Uptime**: `s.uptime()` resets after ~12-25 days (MicroPython `ticks_ms` overflow). Mitigated with `ticks_diff` but still wraps on very long runs.
+- **Uptime**: `s.uptime()` resets after ~12-25 days (MicroPython `ticks_ms` overflow).
 - **WAV format**: Only standard PCM WAV files are fully supported. Files with extra metadata chunks (LIST, INFO) are now handled, but exotic formats may still fail.
 - **Cancelling**: Ctrl+C from the PicoCalc keyboard only acts while the program reads input; long loops poll for `q`/Esc instead, and a request already sent (AI, news, weather) runs until it answers or times out.
 - **MP3 playback**: no MP3 decoder in MicroPython here; `tools/to_wav.sh` converts on the computer.
 - **Volume**: Software-scaled on 16-bit WAV. Very low volumes may reduce audio quality.
 - **RAM**: Large RSS feeds or long AI responses may cause memory pressure. Use `s.gc_run()` to free RAM.
 
-## Quick reference (all aliases)
+## Quick reference
 ```
 import menu                # menu.run()
 import files               # files.b() files.v(path) files.e(path)
-import reader              # reader.show_file(path)
+import reader              # reader.show_file(path, title)
 import apps                # apps.l() apps.r(path) apps.ls() apps.new(name)
 import homelab             # homelab.s() homelab.wake(mac) homelab.ask_box(box, 'status')
 import lock                # lock.c()
