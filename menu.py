@@ -20,7 +20,7 @@ from pico_utils import _GUARD, settings as _settings, ticks_diff as _ticks_diff,
 from pico_utils import BLACK, BBLUE, BCYAN, BGREEN, BLUE, BMAGENTA, BRED, BWHITE, BYELLOW, GREY, WHITE
 
 
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2027-01-01.1"
 # Below this, idle apps are unloaded before one opens. A TLS connection and
 # its buffers are what needs it: with the apps loaded one after the other
 # (device, 2026-12-16) News still fetched its digests from 105 KB free and ran
@@ -303,7 +303,7 @@ def _hint_ai():
         return str(config.get("endpoint_model") or "local")
     if not config.get("key"):
         return ""
-    model = str(config.get("model") or "claude-opus-5-5")
+    model = str(config.get("model") or "claude-opus-5-6")
     return model[7:] if model.startswith("claude-") else model
 
 

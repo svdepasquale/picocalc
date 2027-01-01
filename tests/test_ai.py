@@ -17,7 +17,7 @@ import ai_chat as ai
 def _claude_events(*texts, stop="end_turn", extra=b""):
     out = [
         b"event: message_start\n",
-        b'data: {"type":"message_start","message":{"model":"claude-opus-5-5","id":"msg_1","type":"message",'
+        b'data: {"type":"message_start","message":{"model":"claude-opus-5-6","id":"msg_1","type":"message",'
         b'"role":"assistant","content":[],"stop_reason":null,"usage":{"input_tokens":72,"output_tokens":1}}}\n\n',
         b"event: content_block_start\n",
         b'data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}\n\n',
@@ -192,13 +192,13 @@ def test_claude_request():
     check("no bearer", "Authorization" in headers, False)
     check("version", headers.get("anthropic-version"), "2026-10-21")
     check("fallback beta", headers.get("anthropic-beta"), ai.FALLBACK_BETA)
-    check("model", payload["model"], "claude-opus-5-5")
+    check("model", payload["model"], "claude-opus-5-6")
     check("system on top", payload["system"], ai.DEFAULT_SYSTEM_PROMPT)
     check("only the question", payload["messages"], [{"role": "user", "content": prompt}])
     check("effort", payload["output_config"], {"effort": "low"})
     check("fallbacks", payload["fallbacks"], "default")
     check("no temperature (400 on 2026-10-21)", "temperature" in payload, False)
-    check("no thinking settings (400 on Opus 5.5)", "thinking" in payload, False)
+    check("no thinking settings (400 on Opus 5.6)", "thinking" in payload, False)
     check("room for thinking", payload["max_tokens"], 3000)
     check("wait for thinking", req.calls[0][2]["timeout"], 60)
     check("streamed", payload["stream"], True)
@@ -212,7 +212,7 @@ def test_claude_memory_and_settings():
         ai.ask("primo")
         ai.ask("secondo")
 
-    _with_ai({"key": "k", "model": "claude-sonnet-5-5", "effort": "medium", "system_prompt": "Be brief."}, run)
+    _with_ai({"key": "k", "model": "claude-sonnet-5-6", "effort": "medium", "system_prompt": "Be brief."}, run)
     url, headers, payload = _sent(req, 1)
     check(
         "history as plain text",
@@ -223,7 +223,7 @@ def test_claude_memory_and_settings():
             {"role": "user", "content": "secondo"},
         ],
     )
-    check("model set", payload["model"], "claude-sonnet-5-5")
+    check("model set", payload["model"], "claude-sonnet-5-6")
     check("effort set", payload["output_config"]["effort"], "medium")
     check("more room at medium", (payload["max_tokens"], req.calls[1][2]["timeout"]), (6000, 90))
     check("system set", payload["system"], "Be brief.")
@@ -300,7 +300,7 @@ def test_fallback_beta_retired():
 def test_stop_reasons_and_fallback_note():
     switch = (
         b'data: {"type":"content_block_start","index":2,"content_block":{"type":"fallback",'
-        b'"from":{"model":"claude-opus-5-5"},"to":{"model":"claude-opus-5"}}}\n\n'
+        b'"from":{"model":"claude-opus-5-6"},"to":{"model":"claude-opus-5-5"}}}\n\n'
     )
     req = ScriptedRequests(
         [
@@ -319,7 +319,7 @@ def test_stop_reasons_and_fallback_note():
 
     out = _with_ai({"key": "k"}, run)
     joined = "\n".join(out)
-    check("switch said", "(answered by claude-opus-5)" in joined, True)
+    check("switch said", "(answered by claude-opus-5-5)" in joined, True)
     check("token limit said", "(cut: token limit)" in joined, True)
     check("refusal said", "(declined by the safety filter)" in joined, True)
 
@@ -450,12 +450,12 @@ def test_launcher_hint():
     saved = swap(menu, {"_load_json": lambda name: config[0] if name == "ai_config.json" else None})
     try:
         got = []
-        for value in (None, {"key": "k"}, {"key": "k", "model": "claude-sonnet-5-5"}, {"endpoint": "http://x", "endpoint_model": "qwen"}, {"endpoint": "http://x"}):
+        for value in (None, {"key": "k"}, {"key": "k", "model": "claude-sonnet-5-6"}, {"endpoint": "http://x", "endpoint_model": "qwen"}, {"endpoint": "http://x"}):
             config[0] = value
             got.append(menu._hint_ai())
     finally:
         unswap(menu, saved)
-    check("hints", got, ["", "opus-5-5", "sonnet-5-5", "qwen", "local"])
+    check("hints", got, ["", "opus-5-6", "sonnet-5-6", "qwen", "local"])
 
 
 run(globals())

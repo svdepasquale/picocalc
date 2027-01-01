@@ -30,7 +30,7 @@ ANTHROPIC_VERSION = "2026-10-21"
 # on the same stream. A beta: if the API stops taking the header, ask() asks
 # again without it, and leaves it out until the module is loaded again.
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-opus-5-6"
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_EFFORT = "low"  # a chat: quick first words, short thinking
 DEFAULT_SYSTEM_PROMPT = (
@@ -62,7 +62,7 @@ EFFORT_LIMITS = {
 MAX_LINE_BYTES = 8192  # one streamed line: a longer one is skipped
 MAX_STREAM_MS = 120000  # a reply that streams longer is stopped (or twice the wait)
 KEY_POLL_MS = 50  # q/Esc while a reply streams
-MODULE_VERSION = "2026-12-18.1"
+MODULE_VERSION = "2027-01-01.1"
 MAX_HISTORY_MESSAGES = 6
 _HISTORY = []
 _MEMORY_ENABLED = True
@@ -167,7 +167,7 @@ def set_api_key(api_key):
 
 
 def set_model(model):
-    """The Claude model, e.g. 'claude-opus-5-5' (default) or 'claude-sonnet-5-5'."""
+    """The Claude model, e.g. 'claude-opus-5-6' (default) or 'claude-sonnet-5-6'."""
     return _set_config_value("model", model, "Empty model.", "Model:", show_value=True)
 
 
