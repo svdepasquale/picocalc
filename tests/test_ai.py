@@ -198,7 +198,7 @@ def test_claude_request():
     check("effort", payload["output_config"], {"effort": "low"})
     check("fallbacks", payload["fallbacks"], "default")
     check("no temperature (400 on 2026-10-21)", "temperature" in payload, False)
-    check("no thinking settings (400 on Opus 5.6)", "thinking" in payload, False)
+    check("no thinking settings (it always thinks)", "thinking" in payload, False)
     check("room for thinking", payload["max_tokens"], 3000)
     check("wait for thinking", req.calls[0][2]["timeout"], 60)
     check("streamed", payload["stream"], True)
@@ -301,6 +301,7 @@ def test_stop_reasons_and_fallback_note():
     switch = (
         b'data: {"type":"content_block_start","index":2,"content_block":{"type":"fallback",'
         b'"from":{"model":"claude-opus-5-6"},"to":{"model":"claude-opus-5-5"}}}\n\n'
+        b'data: {"type":"content_block_delta","index":3,"delta":{"type":"text_delta","text":" two"}}\n\n'
     )
     req = ScriptedRequests(
         [
@@ -312,10 +313,12 @@ def test_stop_reasons_and_fallback_note():
 
     def run():
         ai._http_module = lambda: req
-        check("fallback: kept", ai.ask("a"), "part")
+        check("fallback: both parts kept", ai.ask("a"), "part two")
+        check("fallback: saved under the model that answered", ai._LAST_RESPONSES[-1]["model"], "claude-opus-5-5")
         check("max_tokens: kept", ai.ask("b"), "long")
+        check("no fallback: saved under the model asked", ai._LAST_RESPONSES[-1]["model"], "claude-opus-5-6")
         check("refusal: no answer", ai.ask("c"), None)
-        check("refusal not remembered", [m["content"] for m in ai._HISTORY], ["a", "part", "b", "long"])
+        check("refusal not remembered", [m["content"] for m in ai._HISTORY], ["a", "part two", "b", "long"])
 
     out = _with_ai({"key": "k"}, run)
     joined = "\n".join(out)

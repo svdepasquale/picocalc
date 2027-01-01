@@ -381,6 +381,8 @@ Order of use:
 Default model: Claude Opus 5.6 (`claude-opus-5-6`, $4 / $20 per million
 input / output tokens) at `low` effort: a short answer measured about 100
 input and 200-350 output tokens, thinking included, under a cent.
+Anthropic serves Opus 5.6 only with 30-day data retention: an organization
+under zero data retention gets a 400, and can set `claude-opus-5-5` instead.
 Effort (`low`, `medium`, `high`, `xhigh`, `max`) sets how long Claude
 thinks: higher is slower and dearer (thinking is billed as output), and the
 token limit and the wait for the first word grow with it (measured from a

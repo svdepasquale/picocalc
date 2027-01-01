@@ -68,6 +68,7 @@ _HISTORY = []
 _MEMORY_ENABLED = True
 _FALLBACKS = [True]  # False once the API refused the beta
 _STOP = [None]  # why the last reply ended (Claude's stop_reason)
+_FELL_TO = [None]  # the model the safety fallback switched to, if it did
 _SOURCES = []  # the pages the last reply cites
 MAX_VIEW_RESPONSES = 5
 VIEW_PREVIEW_CHARS = 180
@@ -533,6 +534,7 @@ def _note_event(event, kind, emit):
             # the safety filter declined: another model goes on from here
             to = block.get("to")
             name = to.get("model") if isinstance(to, dict) else None
+            _FELL_TO[0] = name if isinstance(name, str) else None
             emit("\n")
             print(_paint("(answered by " + _clip(_clean(str(name or "another model")), 30) + ")", GREY))
     return False
@@ -783,7 +785,7 @@ def ask(prompt, model=None, max_tokens=None, temperature=None, use_memory=None):
     )
     print(_paint(selected_model.split("/")[-1] + " ...", GREY))
     start_ms = _ticks_ms()
-    _STOP[0] = None
+    _STOP[0] = _FELL_TO[0] = None
     _SOURCES[:] = []
 
     response = None
@@ -861,7 +863,7 @@ def ask(prompt, model=None, max_tokens=None, temperature=None, use_memory=None):
         print(_paint(_clip("From " + ", ".join([_host(url) for url in _SOURCES]), DISPLAY_WIDTH), GREY))
     print(_paint("{} s".format((elapsed_ms + 500) // 1000), GREY))
 
-    _response_append(prompt_text, text, selected_model, elapsed_ms, list(_SOURCES))
+    _response_append(prompt_text, text, _FELL_TO[0] or selected_model, elapsed_ms, list(_SOURCES))
 
     if use_mem:
         _history_append("user", prompt_text)
