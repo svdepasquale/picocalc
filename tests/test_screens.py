@@ -123,7 +123,7 @@ def test_chat():
         screen("AI chat", ai_chat.chat, None, ("a", "b", "backspace", "esc"))
         ai_chat._LAST_RESPONSES[:] = []
         texts = screen("AI chat, empty", ai_chat.chat, None, ("esc",))
-        check("what it searches with", b"opus-5-5 + web" in words(texts), True)
+        check("what it searches with", b"opus-5-6 + web" in words(texts), True)
         kept = []
         saved.update(swap(ai_chat, {"_load_config": lambda: {"endpoint": "http://10.0.0.2"}, "save_json": lambda *a: kept.append(a)}))
         texts = screen("AI chat, a server", ai_chat.chat, None, ("tab", "esc"))

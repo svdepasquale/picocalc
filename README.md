@@ -374,17 +374,19 @@ Order of use:
    make one just for the PicoCalc, so it can be revoked alone):
 	- `ai.set_api_key('sk-ant-...')`
 4. (Optional) choose a model or how hard it thinks:
-	- `ai.set_model('claude-sonnet-5-5')`, `ai.set_effort('medium')`
+	- `ai.set_model('claude-sonnet-5-6')`, `ai.set_effort('medium')`
 5. Ask a question:
 	- `ai.ask('Explain DNS in simple words')`
 
-Default model: Claude Opus 5.5 (`claude-opus-5-5`, $4 / $20 per million
-input / output tokens) at `low` effort: a short answer measured about 70
-input and 350 output tokens, thinking included, under a cent.
+Default model: Claude Opus 5.6 (`claude-opus-5-6`, $4 / $20 per million
+input / output tokens) at `low` effort: a short answer measured about 100
+input and 200-350 output tokens, thinking included, under a cent.
+Anthropic serves Opus 5.6 only with 30-day data retention: an organization
+under zero data retention gets a 400, and can set `claude-opus-5-5` instead.
 Effort (`low`, `medium`, `high`, `xhigh`, `max`) sets how long Claude
 thinks: higher is slower and dearer (thinking is billed as output), and the
 token limit and the wait for the first word grow with it (measured from a
-Mac: under a second at `low`, 5 s at `high` on a two-part maths question;
+Mac on Opus 5.5: under a second at `low`, 5 s at `high` on a two-part maths question;
 on the PicoCalc a short reply at `low` took about 4 s, connection included).
 In the chat Tab lets Claude search the web (off until you do; it stays as you
 leave it): for news, results, prices. The sources are named under the answer.
@@ -411,7 +413,7 @@ Prompt and response size limits reduce memory pressure.
 - `ai.resp_clear()` → clear cached responses to free RAM
 - `ai.view(1)` / `ai.v(1)` → continuous response browser
 - `ai.set_api_key('sk-ant-...')` → save the Anthropic API key
-- `ai.set_model('claude-sonnet-5-5')` → set the Claude model
+- `ai.set_model('claude-sonnet-5-6')` → set the Claude model
 - `ai.set_effort('medium')` → how hard Claude thinks (`low` by default)
 - `ai.set_system_prompt('...')` → save custom response style/rules
 - `ai.clear_system_prompt()` → remove custom system prompt
